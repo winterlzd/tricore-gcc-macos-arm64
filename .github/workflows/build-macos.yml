@@ -1,0 +1,115 @@
+name: Build TriCore GCC (macOS arm64)
+
+on:
+  workflow_dispatch:
+  push:
+    tags:
+      - 'v*'
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    name: Build (${{ matrix.label }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 180
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: macos-15
+            label: macos-15-arm64
+          - os: macos-26
+            label: macos-26-arm64
+
+    env:
+      HOMEBREW_NO_AUTO_UPDATE: '1'
+      HOMEBREW_NO_INSTALL_CLEANUP: '1'
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Print host environment
+        run: |
+          sw_vers
+          uname -a
+          sysctl -n hw.ncpu
+
+      - name: Install build dependencies
+        run: |
+          brew install gcc make gmp mpfr libmpc isl
+
+      - name: Fetch and patch toolchain sources
+        run: |
+          bash scripts/fetch-sources.sh
+
+      - name: Build TriCore toolchain
+        run: |
+          JOBS="$(sysctl -n hw.ncpu)" bash scripts/build-toolchain.sh
+
+      - name: Make portable bundle
+        run: |
+          python3 scripts/make-portable.py tools/tricore dist/tricore
+
+      - name: Verify relocated portable bundle
+        run: |
+          WORK_DIR="$(mktemp -d)"
+          ISOLATED_DIR="$WORK_DIR/portable 便携测试/tricore"
+          mkdir -p "$(dirname "$ISOLATED_DIR")"
+          cp -R dist/tricore "$ISOLATED_DIR"
+          BREW_PREFIX="$(brew --prefix)"
+          python3 scripts/verify-portable.py "$ISOLATED_DIR" \
+            --deny-path "$BREW_PREFIX" \
+            --deny-path "$PWD/tools" \
+            --report "dist/validation-${{ matrix.label }}.json"
+          cp "dist/validation-${{ matrix.label }}.json" dist/tricore/PORTABLE-VALIDATION.json
+          rm -rf "$WORK_DIR"
+
+      - name: Package portable archive and checksum
+        run: |
+          ARCHIVE_NAME="tricore-gcc-13.4.1-${{ matrix.label }}.tar.gz"
+          COPYFILE_DISABLE=1 tar -C dist -czf "dist/${ARCHIVE_NAME}" tricore
+          (cd dist && shasum -a 256 "${ARCHIVE_NAME}" > "${ARCHIVE_NAME}.sha256")
+          ls -lh "dist/${ARCHIVE_NAME}"
+          cat "dist/${ARCHIVE_NAME}.sha256"
+
+      - name: Upload build artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: tricore-gcc-${{ matrix.label }}
+          path: |
+            dist/tricore-gcc-13.4.1-${{ matrix.label }}.tar.gz
+            dist/tricore-gcc-13.4.1-${{ matrix.label }}.tar.gz.sha256
+            dist/validation-${{ matrix.label }}.json
+          retention-days: 30
+
+  release:
+    name: Publish GitHub Release
+    needs: build
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    steps:
+      - name: Download build artifacts
+        uses: actions/download-artifact@v4
+        with:
+          path: release-assets
+          merge-multiple: true
+
+      - name: Merge SHA256SUMS
+        run: |
+          cd release-assets
+          cat *.sha256 | sort -k2 > SHA256SUMS.txt
+          rm -f *.sha256
+          ls -lh
+          cat SHA256SUMS.txt
+
+      - name: Create GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          generate_release_notes: true
+          files: |
+            release-assets/*.tar.gz
+            release-assets/validation-*.json
+            release-assets/SHA256SUMS.txt

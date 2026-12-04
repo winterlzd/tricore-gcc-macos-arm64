@@ -2,12 +2,12 @@
 set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 ARCHIVE="$ROOT/sources/tricore-toolchain-source.tar.gz"
-if [[ ! -f "$ARCHIVE" ]]; then
-    echo "Missing source asset: $ARCHIVE" >&2
-    echo "Download the matching release source archives; see sources/README.md." >&2
-    exit 1
-fi
-python3 - "$ROOT" <<'PY'
+TARGET_DIR="$ROOT/.toolchain-src/tricore-gcc-toolchain"
+
+if [[ -d "$TARGET_DIR/tricore-gcc" && -d "$TARGET_DIR/tricore-binutils-gdb" && -d "$TARGET_DIR/tricore-newlib-cygwin" ]]; then
+    echo 'Source directory already exists; leaving it unchanged.'
+elif [[ -f "$ARCHIVE" ]]; then
+    python3 - "$ROOT" <<'PY'
 from pathlib import Path
 import hashlib
 import sys
@@ -23,10 +23,39 @@ with path.open('rb') as stream:
 if entries.get(name) != digest.hexdigest():
     raise SystemExit('Toolchain source SHA-256 verification failed')
 PY
-if [[ -d "$ROOT/.toolchain-src/tricore-gcc-toolchain" ]]; then
-    echo 'Source directory already exists; leaving it unchanged.'
-else
     mkdir -p "$ROOT/.toolchain-src"
     tar -xzf "$ARCHIVE" -C "$ROOT/.toolchain-src"
+else
+    echo "Local source archive not found; fetching pinned commits from sources.lock.json..."
+    mkdir -p "$TARGET_DIR"
+    python3 - "$ROOT" "$TARGET_DIR" <<'PY'
+from pathlib import Path
+import json
+import subprocess
+import sys
+
+root = Path(sys.argv[1])
+target_dir = Path(sys.argv[2])
+lock = json.loads((root / 'sources.lock.json').read_text())
+
+for comp in lock['components']:
+    name = comp['name']
+    url = comp['url']
+    commit = comp['commit']
+    dest = target_dir / name
+    if dest.exists():
+        print(f'Component {name} already exists; skipping.')
+        continue
+    print(f'Fetching {name} @ {commit} from {url}')
+    dest.mkdir(parents=True, exist_ok=True)
+    subprocess.run(['git', 'init', '-q'], cwd=dest, check=True)
+    subprocess.run(['git', 'remote', 'add', 'origin', url], cwd=dest, check=True)
+    try:
+        subprocess.run(['git', 'fetch', '--depth', '1', 'origin', commit], cwd=dest, check=True)
+    except subprocess.CalledProcessError:
+        subprocess.run(['git', 'fetch', 'origin'], cwd=dest, check=True)
+    subprocess.run(['git', 'checkout', '--detach', commit], cwd=dest, check=True)
+PY
 fi
+
 bash "$ROOT/scripts/apply-toolchain-patches.sh"

@@ -121,19 +121,77 @@ for path in macho_files(DEST):
 licenses = DEST / 'share' / 'licenses' / 'host-libraries'
 licenses.mkdir(parents=True, exist_ok=True)
 for dep, original in external.items():
-    package = original.resolve().parent.parent
-    package_name = original.resolve().parent.parent.parent.name
-    license_dir = licenses / package_name
-    license_dir.mkdir(exist_ok=True)
-    for candidate in package.iterdir():
-        if candidate.is_file() and (candidate.name.upper().startswith(
-                ('COPYING', 'LICENSE', 'AUTHORS', 'NOTICE'))):
-            shutil.copy2(candidate, license_dir / candidate.name)
+    resolved_orig = original.resolve()
+    package = resolved_orig.parent.parent
+    package_name = resolved_orig.parent.parent.parent.name
+    if package.is_dir():
+        license_dir = licenses / package_name
+        license_dir.mkdir(exist_ok=True)
+        for candidate in package.iterdir():
+            if candidate.is_file() and (candidate.name.upper().startswith(
+                    ('COPYING', 'LICENSE', 'AUTHORS', 'NOTICE'))):
+                shutil.copy2(candidate, license_dir / candidate.name)
+
+REPO_ROOT = Path(__file__).resolve().parent.parent
+for rel_src, rel_dst in [
+    ('scripts/env.sh', 'env.sh'),
+    ('scripts/verify-portable.py', 'verify-portable.py'),
+    ('LICENSE', 'LICENSE'),
+    ('THIRD_PARTY_NOTICES.md', 'THIRD_PARTY_NOTICES.md'),
+]:
+    src_file = REPO_ROOT / rel_src
+    if src_file.is_file():
+        shutil.copy2(src_file, DEST / rel_dst)
+
+repo_licenses = REPO_ROOT / 'licenses'
+if repo_licenses.is_dir():
+    shutil.copytree(repo_licenses, DEST / 'licenses', dirs_exist_ok=True)
+
+macos_version = run('sw_vers', '-productVersion').strip()
+minos_values = sorted({
+    v.split(' ', 1)[1]
+    for versions in minimum_versions.values()
+    for v in versions
+    if v.startswith('minos ')
+})
+minos_summary = ', '.join(minos_values) if minos_values else 'unknown'
+host_lib_names = sorted(p.name for p in runtime.glob('*.dylib'))
+
+(DEST / 'README-PORTABLE.md').write_text(
+    f'''# TriCore GCC 便携工具链（macOS Apple Silicon）
+
+这份工具链包含 TriCore GCC/G++ 13.4.1、binutils、目标头文件和运行库，
+以及编译程序所需的宿主动态库（{', '.join(host_lib_names)}）。
+
+## 使用要求
+
+- Apple Silicon（arm64）Mac。
+- 构建环境：macOS {macos_version}；Mach-O 最低系统版本标记（`minos`）：{minos_summary}。
+- 使用编译器不需要安装 Homebrew，也不需要重新构建 GCC。
+- 本工具链不包含具体板卡工程、iLLD、烧录器或调试器。
+
+## 直接使用
+
+```bash
+source "/你的路径/tricore/env.sh"
+tricore-elf-gcc --version
+tricore-elf-gcc -mcpu=tc26xx -O2 -c main.c -o main.o
+```
+
+## 验证
+
+```bash
+python3 "/你的路径/tricore/verify-portable.py" "/你的路径/tricore"
+```
+''',
+    encoding='utf-8',
+)
 
 previous_manifest = DEST / 'PORTABLE-MANIFEST.json'
 previous = json.loads(previous_manifest.read_text()) if previous_manifest.exists() else {}
 manifest = {
-    'format': 1, 'host': 'macOS arm64', 'gcc_version': '13.4.1',
+    'format': 1, 'host': 'macOS arm64', 'macos_build_version': macos_version,
+    'minimum_macos_versions': minos_values, 'gcc_version': '13.4.1',
     'target': 'tricore-elf', 'changed_host_tools': changed or previous.get('changed_host_tools', []),
     'bundled_sources': [{'original': str(p), 'real_path': str(p.resolve()),
                          'original_sha256': sha(p)} for p in external.values()] or previous.get('bundled_sources', []),
