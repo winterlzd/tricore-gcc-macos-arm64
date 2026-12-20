@@ -18,7 +18,8 @@ source patches and relocation checks.
 | C++ 运行库 | 本次构建安装默认 ABI 和 `tc161`；其他 ABI 的 C++ 库不承诺可用 |
 | 目标库 | Newlib、libgcc、libstdc++，具体文件保存在 `tools/tricore/` |
 | 宿主依赖 | GMP 6.3.0、MPFR 4.2.2、MPC 1.4.1、ISL 0.28，均随包提供 |
-| 未包含 | GDB、QEMU、iLLD、烧录器和具体板卡应用工程 |
+| 可选开发组件 | [AURIX 调试与 iLLD](docs/AURIX.md)，单独构建，未打入 GCC 便携包 |
+| 未包含 | QEMU、Infineon TAS Server |
 
 直接使用预编译工具链不需要 Homebrew。CMake、Ninja 等工程构建系统按项目需要单独提供。
 更早版本 macOS 需要重新构建并验证；本发行包没有修改二进制的最低系统要求。
@@ -54,8 +55,22 @@ cmake -S /你的工程 -B /你的构建目录   -DCMAKE_TOOLCHAIN_FILE=/本项�
 cmake --build /你的构建目录
 ```
 
-最终固件仍需工程自己的启动代码、芯片配置、内存布局/链接脚本和应用源码。
+仓库提供 [TC264 RAM 示例](examples/tc264)，其他固件需匹配各自的启动代码、芯片配置和内存布局。
 更换工具链安装路径时请使用新的 CMake 构建目录，避免复用旧编译器缓存。
+
+## AURIX 调试与外设开发
+
+在 Apple Silicon 上从源码构建 tricore-oss OpenOCD、TriCore GDB 和 USB 检测工具，
+并用现有 GCC 编译 Infineon iLLD TC26B 示例：
+
+```bash
+brew install make autoconf automake libtool pkgconf texinfo gmp mpfr libusb libftdi hidapi cmake
+scripts/build-aurix.sh
+python3 scripts/verify-aurix.py
+```
+
+提供 miniWiggler USB 直连版（无需 TAS）和 tricore-oss TAS 客户端版。TC264 仅配置 RAM 调试。
+板卡、接线前检查、GDB 命令和验证范围见 [docs/AURIX.md](docs/AURIX.md)。
 
 ## 便携处理和验证
 

@@ -18,6 +18,17 @@ The list below summarizes major components; it does not replace their license te
 | Bundled manuals | GCC/binutils manual notices retained | GNU Free Documentation License where specified by each manual | `licenses/documentation/` and embedded manual notices |
 | Homebrew recipes | Exact installed `.brew/*.rb` recipes | Homebrew BSD 2-clause license; upstream library licenses remain applicable | `licenses/homebrew-LICENSE.txt` |
 
+## Optional AURIX development tools
+
+`scripts/build-aurix.sh` pins separate source checkouts for local builds.
+The GCC release archive excludes these components.
+
+- [tricore-oss OpenOCD](https://github.com/tricore-oss/openocd) and the TriCore cleanup patch follow GPL-2.0-or-later. See `build/ocd/COPYING` and individual files. Jim Tcl retains its own license in `build/ocd/jimtcl/LICENSE`.
+- The direct USB build uses [OpenOCD Gerrit change 10102, revision 5](https://review.openocd.org/c/openocd/+/10102/5) including the miniWiggler series. Its patch follows the modified files' licenses. See `build/ocd-direct/COPYING`, source headers and `build/ocd-direct/jimtcl/LICENSE`.
+- [tricore-oss GDB](https://github.com/tricore-oss/binutils-gdb) is primarily GPL-3.0-or-later. See `build/gdb-src/COPYING3` and individual files.
+- [Infineon iLLD TC2x](https://github.com/Infineon/illd_release_tc2x) V1.23.0 includes `IfxLicense.txt` (Boost Software License 1.0). Review the applicable agreements and individual source notices before reuse.
+- Local builds use Homebrew libraries including libusb, libftdi and HIDAPI. Preserve applicable licenses and provide corresponding source as required if redistributing binaries. Infineon TAS Server is acquired separately.
+
 ## Upstream attribution
 
 - Toolchain integration: https://github.com/NoMore201/tricore-gcc-toolchain

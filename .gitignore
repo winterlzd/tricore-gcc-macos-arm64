@@ -5,6 +5,7 @@ __pycache__/
 .toolchain-src/
 .toolchain-build/
 tools/tricore/
+tools/aurix/
 sources/*.tar.*
 dist/
 build/

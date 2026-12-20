@@ -1,0 +1,13 @@
+diff --git a/src/target/aurix/tricore.c b/src/target/aurix/tricore.c
+--- a/src/target/aurix/tricore.c
++++ b/src/target/aurix/tricore.c
+@@ -145,6 +145,9 @@
+ 
+ static void tricore_free_reg_cache(struct target *target)
+ {
++	/* Shutdown may run before target initialization. */
++	if (!target->reg_cache)
++		return;
+ 	free(target->reg_cache->reg_list->arch_info);
+ 	free(target->reg_cache->reg_list);
+ 	free(target->reg_cache);

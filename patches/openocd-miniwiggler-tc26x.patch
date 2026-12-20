@@ -1,0 +1,44 @@
+--- a/src/target/tricore/aurix.h
++++ b/src/target/tricore/aurix.h
+@@ -43,2 +43,3 @@
+ /** AURIX TC2x device types (version nibble already masked out). */
++#define AURIX_DT_TC26X			0x001e8083
+ #define AURIX_DT_TC27X			0x001da083
+@@ -108,3 +109,4 @@
+ 	switch (device_type & AURIX_DT_VERSION_MASK_OUT) {
++	case AURIX_DT_TC26X:
+ 	case AURIX_DT_TC27X:
+ 		return AURIX_FAMILY_TC2XX;
+--- a/src/jtag/drivers/miniwiggler.c
++++ b/src/jtag/drivers/miniwiggler.c
+@@ -47,4 +47,6 @@
+ #define MW_SLOW_HZ      720000   /* Initial unlock frequency */
+-#define MW_FAST_HZ      5000000  /* Normal operating frequency */
++/* Preserve the configured adapter speed across the DAP handshake. */
++static uint32_t mw_fast_hz = 5000000;
++#define MW_FAST_HZ mw_fast_hz
+ 
+ static uint16_t mw_vid = MW_DEFAULT_VID;
+@@ -524,3 +526,4 @@
+ 		return ERROR_FAIL;
+-	ifxdap_set_clk_freq(g_dap, (uint32_t)speed * 1000);
++	mw_fast_hz = (uint32_t)speed * 1000;
++	ifxdap_set_clk_freq(g_dap, mw_fast_hz);
+ 	return ifxdap_exec(g_dap) == 0 ? ERROR_OK : ERROR_FAIL;
+--- a/src/target/tricore/ocmts.c
++++ b/src/target/tricore/ocmts.c
+@@ -182,7 +182,13 @@
+ {
++	int err = ERROR_FAIL;
+ 	for (unsigned int i = 0; i < OCMTS_READY_TRIES; i++) {
+-		if (ocmts_read_ostate(ocmts, ostate_addr, ostate) == ERROR_OK && *ostate != 0)
++		err = ocmts_read_ostate(ocmts, ostate_addr, ostate);
++		if (err == ERROR_OK && *ostate != 0)
+ 			return ERROR_OK;
+ 		alive_sleep(OCMTS_READY_DELAY_MS);
+ 	}
++	if (err != ERROR_OK) {
++		LOG_ERROR("OCMTS: cannot read OSTATE at 0x%08" PRIx32, ostate_addr);
++		return err;
++	}
+ 	return ERROR_OK;
