@@ -1,5 +1,7 @@
 # AURIX 开发与调试
 
+统一入口见 [aurix CLI 与 MCP](AURIX-CLI.md)。以下记录底层工具构建、原始命令与历史实测范围。
+
 从仓库根目录执行。默认目标沿用 `tc26xx`，示例针对 TC264 的 TC26B 步进。
 可选工具安装到 `tools/aurix/`，依赖本机 Homebrew 动态库。原有 `tools/tricore/` 和 GCC 便携包保持独立。
 

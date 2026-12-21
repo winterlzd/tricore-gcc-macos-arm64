@@ -1,0 +1,77 @@
+{
+  "name": "TC277",
+  "family": "TC27D",
+  "reference_only": true,
+  "verified": false,
+  "source": "src/TC27D/BaseSw/iLLD/TC27D/Tricore/_Impl/IfxFlash_cfg.c",
+  "pflash": [
+    {
+      "name": "PF0",
+      "base": "0xa0000000",
+      "size": 2097152,
+      "logical_runs": [
+        [
+          8,
+          16384
+        ],
+        [
+          8,
+          32768
+        ],
+        [
+          4,
+          65536
+        ],
+        [
+          3,
+          131072
+        ],
+        [
+          4,
+          262144
+        ]
+      ],
+      "sectors": 27,
+      "physical_runs": [
+        [
+          4,
+          524288
+        ]
+      ]
+    },
+    {
+      "name": "PF1",
+      "base": "0xa0200000",
+      "size": 2097152,
+      "logical_runs": [
+        [
+          8,
+          16384
+        ],
+        [
+          8,
+          32768
+        ],
+        [
+          4,
+          65536
+        ],
+        [
+          3,
+          131072
+        ],
+        [
+          4,
+          262144
+        ]
+      ],
+      "sectors": 27,
+      "physical_runs": [
+        [
+          4,
+          524288
+        ]
+      ]
+    }
+  ]
+}

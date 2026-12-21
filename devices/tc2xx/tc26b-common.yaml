@@ -1,0 +1,9 @@
+{
+  "cfg":"boards/tc264-pflash.cfg",
+  "cores":[{"name":"CPU0","architecture":"TC1.6E","signature":"0xb7c000"},{"name":"CPU1","architecture":"TC1.6P","signature":"0xc0c000"}],
+  "page":32,
+  "dflash":{"base":"0xaf000000","size":98304},
+  "ucb":{"base":"0xaf100000","size":16384},
+  "boot":{"bmhd":["0x80000000","0x80020000"],"internal_entry":"0x80000020","crc":"CRC32 BE words 0..5 + inverse"},
+  "debug":"patched miniWiggler IFX DAP"
+}

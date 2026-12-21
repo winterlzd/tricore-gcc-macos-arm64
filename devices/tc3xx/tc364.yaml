@@ -1,0 +1,45 @@
+{
+  "name": "TC364",
+  "family": "TC36x",
+  "reference_only": true,
+  "verified": false,
+  "source": "https://raw.githubusercontent.com/Infineon/illd_release_tc3x/0ac35954997fc5045f25f477c29c169bd4dd23da/src/BaseSw/iLLD/TC3xx/Tricore/_Impl/TC36x/IfxFlash_cfg_TC36x.c",
+  "pflash": [
+    {
+      "name": "PF0",
+      "base": "0xa0000000",
+      "size": 2097152,
+      "logical_runs": [
+        [
+          128,
+          16384
+        ]
+      ],
+      "sectors": 128,
+      "physical_runs": [
+        [
+          2,
+          1048576
+        ]
+      ]
+    },
+    {
+      "name": "PF1",
+      "base": "0xa0300000",
+      "size": 2097152,
+      "logical_runs": [
+        [
+          128,
+          16384
+        ]
+      ],
+      "sectors": 128,
+      "physical_runs": [
+        [
+          2,
+          1048576
+        ]
+      ]
+    }
+  ]
+}

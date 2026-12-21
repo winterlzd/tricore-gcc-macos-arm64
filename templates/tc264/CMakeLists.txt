@@ -1,0 +1,15 @@
+cmake_minimum_required(VERSION 3.20)
+project(aurix_car C ASM)
+include("${TRICORE_PACKAGE_ROOT}/cmake/illd.cmake")
+add_tricore_illd(illd TC26B)
+add_executable(firmware.elf start.S startup.c main.c)
+include("${TRICORE_PACKAGE_ROOT}/cmake/car-libraries.cmake")
+add_car_libraries(firmware.elf)
+target_compile_options(firmware.elf PRIVATE -O2 -g -ffunction-sections -fdata-sections)
+target_link_libraries(firmware.elf PRIVATE illd m c gcc)
+set(script "${CMAKE_CURRENT_SOURCE_DIR}/flash.ld")
+set_property(TARGET firmware.elf PROPERTY LINK_DEPENDS "${script}")
+target_link_options(firmware.elf PRIVATE -nostartfiles "-T${script}" -Wl,--gc-sections,-Map=firmware.map)
+add_custom_command(TARGET firmware.elf POST_BUILD
+  COMMAND ${CMAKE_OBJCOPY} -O ihex firmware.elf firmware.hex
+  COMMAND ${CMAKE_SIZE} firmware.elf)

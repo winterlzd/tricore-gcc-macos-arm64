@@ -60,6 +60,19 @@ cmake --build /你的构建目录
 
 ## AURIX 调试与外设开发
 
+仓库提供 [aurix CLI、常驻调试服务和 MCP](docs/AURIX-CLI.md)。配置好下方工具链后，可先离线生成并检查 TC264 双核工程。
+
+```bash
+export PATH="$PWD/bin:$PATH"
+aurix doctor
+aurix new my_project --board seekfree-tc264
+cd my_project
+aurix build
+aurix flash --dry-run
+```
+
+首次连接 miniWiggler 会复位开发板。新 Flash 模板和 CLI 尚未实机验证，接车前先断开执行器电源。
+
 在 Apple Silicon 上从源码构建 tricore-oss OpenOCD、TriCore GDB 和 USB 检测工具，
 并用现有 GCC 编译 Infineon iLLD TC26B 示例：
 

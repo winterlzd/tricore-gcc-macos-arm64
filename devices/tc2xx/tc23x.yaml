@@ -1,0 +1,43 @@
+{
+  "name": "TC23x",
+  "family": "TC23A",
+  "reference_only": true,
+  "verified": false,
+  "source": "src/TC23A/BaseSw/iLLD/TC23A/Tricore/_Impl/IfxFlash_cfg.c",
+  "pflash": [
+    {
+      "name": "PF0",
+      "base": "0xa0000000",
+      "size": 2097152,
+      "logical_runs": [
+        [
+          8,
+          16384
+        ],
+        [
+          8,
+          32768
+        ],
+        [
+          4,
+          65536
+        ],
+        [
+          3,
+          131072
+        ],
+        [
+          4,
+          262144
+        ]
+      ],
+      "sectors": 27,
+      "physical_runs": [
+        [
+          4,
+          524288
+        ]
+      ]
+    }
+  ]
+}

@@ -1,0 +1,118 @@
+# aurix CLI 与 MCP
+
+从仓库根目录运行，使用 Python 3.10+ 标准库。按 [AURIX 构建说明](AURIX.md) 准备 GCC、CMake、iLLD、直连 OpenOCD 和 GDB。`scripts/build-aurix.sh all` 包含 CLI 链接和 USB 枚举工具。已有旧版开发环境可运行 `scripts/build-aurix.sh cli`。`bin/aurix` 本身可直接执行。
+
+```bash
+export PATH="$PWD/bin:$PATH"
+aurix doctor --json
+aurix list
+aurix flash-map --device TC264DA
+aurix new my_project --board seekfree-tc264
+cd my_project
+aurix build
+aurix flash --dry-run
+```
+
+所有普通命令支持 `--json`，成功时输出一个对象，失败返回非零并输出 `error`。进度写入 stderr。`aurix.json` 保存板型。无文件参数时 `flash`、`verify` 和调试符号命令默认使用当前目录的 `build/firmware.elf`。
+
+## 接板前
+
+**首次连接会硬件复位，可能触发已有程序。请在独立实验板上操作，断开电机等执行器电源，保证供电稳定。** `list`、`doctor`、`flash-map`、`daemon start` 和普通 `flash --dry-run` 不连接目标。`probe`、`info` 和其他在线命令自动启动服务并复用连接。仅支持单个 `058b:0043` 直连下载器。切换下载器或工程前先停止服务。
+
+`--adapter seekfree|longqiu|miniwiggler-v3|triboard` 选择通信参数，工程默认采用板型配置，工程外默认 `miniwiggler-v3`。同一 VID/PID 可对应不同产品，USB 名称仅供参考。逐飞 2 MHz 有历史实测，龙邱和 TriBoard 的 1 MHz 是试用值。TriBoard V3.5 曾出现 OSTATE 读取失败。
+
+复用 TC26x 双核引导配置，读取 SCU_CHIPID 和两个 CPU_ID，接受 TC264DA BC `0x05476852` 和 TC264D BC `0x05466052`。`--device` 可以限制期望型号。模板默认要求 TC264DA。历史脚本只验证过 TC264DA 的 RAM 和 PF1 S0 小段编程，TC264D、新 CLI、PF0 启动与断电再启动仍待实测。
+
+```bash
+aurix probe
+aurix info --json
+aurix backup --output ../private-backups
+aurix flash --dry-run --live
+```
+
+## 烧录与备份
+
+下列命令为独立示例。`flash` 默认执行写入，`erase` 会清除指定扇区。在线预演、备份、校验、擦写都会暂停双核并保持暂停。操作时请断开外部 GDB。确认运行安全后用 `aurix reset` 重新启动。
+
+```bash
+aurix flash firmware.hex --dry-run
+aurix flash firmware.elf --dry-run
+aurix flash firmware.bin --address 0xA0100000 --dry-run
+aurix flash firmware.s19 --dry-run
+aurix flash
+aurix verify firmware.hex
+aurix erase --bank PF1 --sector 0 --dry-run
+aurix erase --bank PF1 --sector 0
+```
+
+- ELF 通过本仓库的 objcopy 按节加载地址导出。HEX 和 S19 检查记录长度、校验和与终止记录。BIN 必须指定地址。缓存别名 `0x80000000` 规范到 `0xA0000000`。仅允许 2.5 MiB TC264 PFlash，拒绝重叠、RAM、DFlash、UCB、越界和无效 BMHD0。禁止直接擦除 PF0 S0。
+- 离线预演给出涉及和保留的扇区、可能擦除的扇区、镜像页及空白时的写入范围，区间右端不包含在内。在线 `--dry-run --live` 双读后显示实际擦除与写入计划。差异比较按逻辑扇区进行。非空扇区改动时合并旧数据并整扇区恢复。空白扇区按 OpenOCD 的 256 字节对齐要求补零，未涉及的突发块保持擦除。每块写后读回，最后按固件有效字节再校验。
+- 默认备份保存在 `build/backups/pflash-*/`。`backup` 扫描整个 PFlash，自动备份只覆盖此次涉及的扇区。`map.json` 标明已擦除扇区、数据范围和缺口。`pflash.hex` 只含数据，不含 ECC 位，重新写入它不会清除清单中的空白区域。备份可能含敏感固件，应移出可清理的构建目录妥善保存。
+- 仅硬件空白检查通过的扇区可跳过读取。非空扇区读取失败时缩小到 32 字节。两次扫描不一致直接失败，稳定缺口生成 `partial.hex` 并阻止擦写。混有无法读取的空白页时也会中止。断电或中断写入可能损坏固件，无自动回滚。
+
+## 调试
+
+```bash
+aurix daemon start
+aurix daemon status
+aurix debug
+aurix reset --halt
+aurix break main
+aurix continue
+aurix halt
+aurix regs --json
+aurix read 0x70000000 256
+aurix variable motor_speed
+aurix watch motor_speed
+aurix step
+aurix backtrace
+aurix trap
+aurix reset-reason
+aurix run
+aurix daemon stop
+```
+
+`debug` 保持 OpenOCD 常驻，CPU0 GDB 地址为 `127.0.0.1:3333`，可在 VS Code 安装 C/C++ 扩展后选择生成的 `cppdbg` 配置。`debug` 本身不下载程序。`run` 和 `continue` 恢复 CPU0。硬件断点、写观察点和变量读取按 ELF 静态符号解析，可覆盖 `--elf`。`backtrace` 使用批处理 GDB，需独占 CPU0 GDB 连接，展开质量取决于符号和 GDB 支持。`trap` 给出 CPU0 故障寄存器线索，`reset-reason` 解码当前复位标志，初次连接可能改变复位记录。
+
+## Agent 接入
+
+本地 stdio 使用 `aurix mcp`。HTTP 使用 `aurix daemon start` 后的 `http://127.0.0.1:7290/mcp`，支持无状态 Streamable HTTP JSON 响应。请求头 `Authorization: Bearer <token>`，令牌在 `~/.aurix/token`。仅授权可信本机客户端，持有令牌者可读写开发板。HTTP 相对路径从服务启动目录解析，`daemon status` 显示目录。stdio 和 CLI 从调用目录解析。GDB 端口为本机独立调试接口，未使用 MCP 令牌。
+
+```bash
+curl -sS http://127.0.0.1:7290/mcp \
+  -H "Authorization: Bearer $(cat ~/.aurix/token)" \
+  -H 'Content-Type: application/json' \
+  -d '{"jsonrpc":"2.0","id":1,"method":"tools/list"}'
+```
+
+| 类别 | MCP 工具 |
+|---|---|
+| 设备 | `device_list`、`device_probe` |
+| 固件 | `flash_plan`、`flash_program`、`flash_verify`、`flash_backup` |
+| 调试 | `debug_attach`、`debug_halt`、`debug_resume`、`debug_breakpoint`、`debug_step`、`debug_backtrace` |
+| 数据与诊断 | `memory_read`、`register_read`、`variable_read`、`trap_analyze`、`reset_reason` |
+
+地址使用 JSON 整数。`flash_plan` 仅在 `live: true` 时接板，`flash_program` 要求 `confirm: true`。客户端先调用 `initialize` 和 `tools/list` 获取参数定义。
+
+## 模板和外部库
+
+`seekfree-tc264`、`longqiu-tc264` 共用 TC26B 官方 iLLD 工程。检查板上晶振是否为 **20 MHz**，默认 PLL 目标 **200 MHz**。模板采用 BMHD0 内部启动模式，入口 `0x80000020`，CRC32 按六个大端字计算并校验反码。两个 CPU 各有栈、ISP 和 CSA，CPU0 初始化数据区与时钟并启动 CPU1。两个心跳变量和 `motor_speed` 供调试，无外设输出。开发模板禁用看门狗和中断，256 个中断入口和 8 个 Trap 入口默认进入 `fault`。实际控制应用应提供处理程序、看门狗策略及板级安全初始化。
+
+外部源码不随仓库分发。以下两种方式择一，在默认大小写不敏感的 macOS 文件系统编译验证。CMake 缓存路径，切换回纯 iLLD 时使用新的构建目录。
+
+```bash
+aurix build --seekfree-root /path/to/Seekfree_TC264_Opensource_Library
+aurix build --longqiu-driver /path/to/Driver
+```
+
+- [逐飞社区镜像](https://github.com/3156840672/Seekfree_TC264_Opensource_Library/tree/d268f610bbfd8e32e1a40124c7a81fbe24da86d9) 使用 `libraries/zf_driver/zf_driver_gpio.c` 与 `zf_common/zf_common_fifo.c`。
+- [龙邱社区镜像](https://github.com/czc13611858691/LQ_TC264DA/tree/0ec20cd424a3b55b59c586810e3b3418aef8e0b5/02_Src/1_LQ_TC264DA_TestGPIO_LED/src/AppSw/Tricore/Driver) 使用 `LQ_GPIO.h` 引脚定义和本项目的 `PIN_InitConfig`、`PIN_Read`、`PIN_Write`、`PIN_Dir`、`PIN_Reverse` 适配。未移植外部中断、摄像头和电机驱动。
+
+## 数据与验证
+
+设备和下载器描述采用 YAML 1.2 的 JSON 子集。`python3 scripts/extract-tc26b.py` 从固定版本 iLLD 提取 RAM、看门狗和 PFlash。`python3 scripts/extract-flash-maps.py` 从本地 TC2x、联网固定版本 TC3x 与 TC4x iLLD 提取参考图。`aurix flash-map --device TC375` 等离线图使用家族配置，具体料号容量可能不同。TC23x、TC277、TC297、TC364、TC375、TC387、TC397 和 TC4Dx 仅用于离线查图，未开放实机连接或编程。
+
+```bash
+python3 -m unittest discover -s tests -v
+python3 scripts/verify-aurix.py
+```

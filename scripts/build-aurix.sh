@@ -6,6 +6,13 @@ prefix="$root/tools/aurix"
 jobs=${JOBS:-$(sysctl -n hw.ncpu)}
 mkdir -p build
 
+cli() {
+    mkdir -p "$prefix/bin"
+    ln -sfn ../../../bin/aurix "$prefix/bin/aurix"
+    cc -Wall -O2 "$root/scripts/aurix-usb.c" $(pkg-config --cflags --libs libusb-1.0) \
+        -o "$prefix/bin/aurix-usb"
+}
+
 # Never reset a checkout with local work or silently build a different release.
 checkout() {
     local dir=$1 repo=$2 rev=$3
@@ -60,8 +67,6 @@ openocd() (
     checkout build/ocd tricore-oss/openocd d43246c04582fec6584d30c131be58d96ce7ff94
     build_ocd build/ocd openocd-tricore-deinit.patch "$prefix" --enable-tas-client \
         --enable-ftdi --enable-cmsis-dap
-    cc -Wall -O2 "$root/scripts/aurix-usb.c" $(pkg-config --cflags --libs libusb-1.0) \
-        -o "$prefix/bin/aurix-usb"
 )
 
 gdb() (
@@ -84,8 +89,9 @@ example() {
 }
 
 case ${1:-all} in
-    illd|example) "$1" ;;
+    illd|example|cli) "$1" ;;
     openocd|direct|gdb|all)
+        if [[ ${1:-all} != gdb ]]; then cli; fi
         export PATH="$(brew --prefix texinfo)/bin:$PATH"
         if [[ ${1:-all} == all ]]; then
             openocd
@@ -95,5 +101,5 @@ case ${1:-all} in
         else
             "$1"
         fi ;;
-    *) echo "Usage: $0 [all|openocd|direct|gdb|illd|example]" >&2; exit 2 ;;
+    *) echo "Usage: $0 [all|cli|openocd|direct|gdb|illd|example]" >&2; exit 2 ;;
 esac
