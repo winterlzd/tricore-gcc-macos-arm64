@@ -1,0 +1,106 @@
+diff --git a/src/flash/nor/aurix_eflash.c b/src/flash/nor/aurix_eflash.c
+index 3d5bec6..9145902 100644
+--- a/src/flash/nor/aurix_eflash.c
++++ b/src/flash/nor/aurix_eflash.c
+@@ -210,9 +210,12 @@ static const uint32_t tc3x_pflash_size_kb[16] = {
+ /* Page-mode-ready bit, per flash type. */
+ #define TC2X_PAGE_READY_PFLASH BIT(9)
+ #define TC2X_PAGE_READY_DFLASH BIT(10)
+-/* Base of program flash on TC2x. Each program flash bank is 2 MiB and they
+- * are numbered upwards from here, which is how pflash_index is derived. */
+-#define TC2X_PFLASH_BASE 0x80000000
++/* TC264D/DA PF0 and PF1 use the first 23 and 25 sector table entries. */
++static bool tc264_pflash(uint32_t offset, uint32_t size)
++{
++	return (offset == 0 && size == 0x100000) ||
++		(offset == 0x100000 && size == 0x180000);
++}
+ /* Safety watchdog timer control register, used to toggle ENDINIT. */
+ #define TC2X_WDTS_CON0 0xF00360F0
+ /* Chip identification fields unique to TC2x. */
+@@ -785,7 +788,13 @@ static int tc2x_eflash_probe(struct flash_bank *bank)
+ 	 * the sector table below either way, so an unknown CHID only means the
+ 	 * bank layout cannot be pre-checked. */
+ 	uint32_t chipid_variant = chipid & SCU_CHIPID_CHID;
+-	if (chipid_variant != SCU_CHIPID_CHID_TC27X && chipid_variant != SCU_CHIPID_CHID_TC29X) {
++	bool tc264 = chipid == 0x05476852 || chipid == 0x05466052;
++	if (!tc2x_bank->dflash && (tc264 != tc264_pflash(flash_addr & 0x0fffffff, bank->size) ||
++			(chipid_variant == 0x6000 && !tc264))) {
++		LOG_ERROR("PFlash layout incompatible with CHIPID 0x%08" PRIx32, chipid);
++		return ERROR_FLASH_BANK_INVALID;
++	}
++	if (!tc264 && chipid_variant != SCU_CHIPID_CHID_TC27X && chipid_variant != SCU_CHIPID_CHID_TC29X) {
+ 		LOG_WARNING("Unknown TC2x CHIPID variant 0x%08" PRIx32
+ 					", treating it like a TC27x for bank layout.",
+ 					chipid_variant);
+@@ -1040,8 +1049,11 @@ status_err:
+ 		 * only the error bits are meaningful as an error. Masking here is
+ 		 * mandatory: the busy bits occupy 1..6 and the state bits 7,8 and
+ 		 * 9/10, and every one of them is set during a normal operation. */
+-		if (aurix_bank->tc2x)
+-			flash_err &= TC2X_FSR_ERRORS;
++		if (aurix_bank->tc2x) {
++			/* BUSY may clear between reads. Take EVER from the same FSR
++			 * sample that reported completion, never the earlier sample. */
++			flash_err = flash_busy & TC2X_FSR_ERRORS;
++		}
+ 		if (aurix_bank->tc4x) {
+ 			if (flash_busy & (1 << 31)) {
+ 				timeout_occurred = false;
+@@ -1069,12 +1081,12 @@ status_err:
+ 		uint32_t fatal_mask = aurix_bank->tc2x ? BIT(11) :
+ 							   aurix_bank->tc4x ? ((1 << 8) | (1 << 5)) : (1 << 0);
+ 		if (verify_error) {
+-			if (flash_err & (1 << verify_bit)) {
++			if (flash_err == BIT(verify_bit)) {
+ 				*verify_error = true;
+ 				ret = aurix_eflash_clear_status(bank);
+ 				if (ret)
+ 					LOG_ERROR("Failed to clear flash status. Please reset device to continue");
+-				return ERROR_OK;
++				return ret;
+ 			}
+ 		}
+ 		char err_str[256] = {0};
+@@ -1491,6 +1503,9 @@ int aurix_eflash_erase_check(struct flash_bank *bank)
+ 			aurix_bank->tc2x ?
+ 				tc2x_pflash_erase_sector_count(bank, sector, bank->num_sectors - 1) :
+ 				aurix_bank->num_erase_sectors;
++		/* Verify each TC264 logical sector independently. */
++		if (aurix_bank->tc2x && tc264_pflash(bank->base & 0x0fffffff, bank->size))
++			verify_sectors = 1;
+ 
+ 		ret = ocmts_queue_write_u32(ocmts, aurix_bank->cmd_addr + 0xAA50, &addr);
+ 		if (ret)
+@@ -1525,7 +1540,9 @@ sequence_err:
+ 		}
+ 
+ 		uint32_t i;
+-		if (!verify_error) {
++		if (verify_sectors == 1) {
++			bank->sectors[sector].is_erased = !verify_error;
++		} else if (!verify_error) {
+ 			for (i = sector; i < sector + verify_sectors && i < bank->num_sectors; i++)
+ 				bank->sectors[i].is_erased = 1;
+ 		} else {
+@@ -2010,7 +2027,10 @@ FLASH_BANK_COMMAND_HANDLER(tc2x_flash_bank_command)
+ 	bool is_dflash1 = bank->base == 0xAF110000;
+ 	bool is_dflash = is_dflash0 || is_dflash1;
+ 
+-	if (is_pflash) {
++	bool tc264_layout = is_pflash && tc264_pflash(bank_base, bank->size);
++	if (tc264_layout) {
++		bank->default_padded_value = bank->erased_value = 0;
++	} else if (is_pflash) {
+ 		/* Program flash banks are 2 MiB on both TC27x and TC29x, and a bank
+ 		 * must start on a 2 MiB boundary so the variable sector table can
+ 		 * start at sector 0 of the table. */
+@@ -2093,7 +2113,7 @@ FLASH_BANK_COMMAND_HANDLER(tc2x_flash_bank_command)
+ 	 * the "virtual" aliases, so it only happens to agree with the program
+ 	 * flash index in one particular declaration order. The base address is
+ 	 * fixed by the part, so it cannot drift. */
+-	uint8_t pflash_index = is_pflash ? (bank->base - TC2X_PFLASH_BASE) / (2 * 1024 * 1024) : 0;
++	uint8_t pflash_index = is_pflash ? bank_base / (tc264_layout ? 0x100000 : 0x200000) : 0;
+ 	if (pflash_index > 3) {
+ 		LOG_ERROR("Invalid TC2x program flash bank base 0x%08" PRIx64, bank->base);
+ 		free(tc2x_bank);

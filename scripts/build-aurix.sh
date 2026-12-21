@@ -35,6 +35,14 @@ build_ocd() (
     if ! git apply --reverse --check "$patch" 2>/dev/null; then
         git apply "$patch"
     fi
+    if [[ $dest == "$prefix/direct" ]]; then
+        patch="$root/patches/openocd-tc264-pflash.patch"
+        if ! git apply --reverse --check "$patch" 2>/dev/null; then
+            git apply "$patch"
+        fi
+        install -d "$dest/share/openocd/scripts/board/infineon"
+        install -m 644 "$root/boards/tc264-pflash.cfg" "$dest/share/openocd/scripts/board/infineon/"
+    fi
     ./bootstrap nosubmodule
     ./configure --prefix="$dest" --enable-internal-jimtcl --disable-werror "$@"
     gmake -j"$jobs"

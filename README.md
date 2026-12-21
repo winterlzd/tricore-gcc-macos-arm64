@@ -69,7 +69,7 @@ scripts/build-aurix.sh
 python3 scripts/verify-aurix.py
 ```
 
-提供 miniWiggler USB 直连版（无需 TAS）和 tricore-oss TAS 客户端版。TC264 仅配置 RAM 调试。
+提供 miniWiggler USB 直连版（无需 TAS）和 tricore-oss TAS 客户端版。TC264 默认调试 RAM，直连版还可探测 PFlash、检查空白扇区和导出可读页。TC264DA 已实测 PF1 首扇区的 256 字节程序写入、校验、调试启动和擦除。
 板卡、接线前检查、GDB 命令和验证范围见 [docs/AURIX.md](docs/AURIX.md)。
 
 ## 便携处理和验证
@@ -92,7 +92,7 @@ python3 scripts/verify-portable.py tools/tricore
 路径在公开记录中已归一化，实际二进制哈希位于 `PORTABLE-MANIFEST.json`。
 GCC `-v` 中的原构建路径是历史配置记录；当前工具和目标库按实际安装位置查找。
 
-本次没有在另一台物理 Mac 或 TC264 板卡上验证。验证脚本生成的 ELF 不是板卡固件。
+尚未在另一台物理 Mac 上验证。验证脚本生成的 ELF 不是板卡固件。TC264DA 的实机调试记录见 [AURIX 文档](docs/AURIX.md)。
 
 ## 从源码构建
 

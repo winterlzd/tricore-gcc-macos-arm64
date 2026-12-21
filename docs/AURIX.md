@@ -53,7 +53,33 @@ tools/aurix/direct/bin/openocd -f board/infineon/tc264.cfg \
 | KIT_AURIX_TC277_TFT | `board/infineon/appkit_tc277_tft.cfg` | 上游三核配置 |
 | KIT_AURIX_TC297_TRB | `board/infineon/kit_aurix_tc297_trb.cfg` | 上游三核配置 |
 
-上游 `tc2x_eflash` 仅识别变体 7 和 9，TC264 未配置 Flash bank。其他上游板卡文件见 `tools/aurix/share/openocd/scripts/board/infineon/`。本项目未验证实机烧录。
+TAS 版保持 RAM 配置。其他上游板卡文件见 `tools/aurix/share/openocd/scripts/board/infineon/`。
+
+## TC264 PFlash 读取（直连版）
+
+逐飞下载器 `DAS JDS TriBoard TC3XX V2.0` 在 2 MHz 下实测读到 TC264DA BC `0x05476852`，双核 ID 分别为 `0x00b7c002` 和 `0x00c0c012`。RAM 单字写入、读回和恢复通过。`boards/tc264-pflash.cfg` 仅用于打过补丁的直连版，另允许 TC264D BC `0x05466052`，后者未实测。几何参数来自 TC26B iLLD 的 `IfxFlash_cfg.c`。
+
+| 区域 | 非缓存地址 | 大小 | 逻辑扇区 |
+| --- | --- | --- | --- |
+| PF0 | `0xA0000000–0xA00FFFFF` | 1 MiB | 23 |
+| PF1 | `0xA0100000–0xA027FFFF` | 1.5 MiB | 25 |
+
+以下操作会复位、暂停并尝试恢复目标。仅连接一台下载器，确保板卡可安全复位。脚本执行两轮硬件空白校验和读取，不擦写 Flash。原始日志含固件，请妥善保管。
+
+```bash
+scripts/build-aurix.sh direct
+python3 scripts/backup-tc264.py
+```
+
+结果保存到 `build/tc264-*/`。`map.json` 以字节记录各段长度。`BLANK` 表示控制器已确认整个扇区擦除，`DATA` 表示两次读回一致，`GAP` 表示细分到 32 字节仍无法读取。状态寄存器的错误位会累积，不能单独证明某一页为空。参见 [Infineon 对擦除页 ECC 的说明](https://community.infineon.com/t5/Knowledge-Base-Articles/AURIX-MCU-Reading-Erased-PFlash-and-DFlash/ta-p/360981)。
+
+两次比对通过后只导出 `DATA` 段，保留非缓存地址。存在 `GAP` 时输出 `partial.hex` 并返回非零，不能作为完整恢复镜像。没有缺口时输出 `pflash.hex`。均不含 DFlash、UCB 或 ECC 位。
+
+### PF1 实机测试范围
+
+逐飞下载器和 TC264DA BC 上，使用 [pf1-test.S](../examples/tc264/pf1-test.S) 在 PF1 首个 16 KiB 扇区测试。先确认 PF1 为空，再写入 256 字节。复位后校验通过，调试器从 `0xA0100000` 启动 CPU0，停在 `0xA0100028`。`0x70000000` 和 `0x70000004` 分别读到 5050 和 `0x264D600D`。最后仅擦除 PF1 第 0 扇区，确认 PF1 为空并恢复原程序。测试不涉及 PF0 编程、完整固件更新或断电自启动。不要将 RAM 示例写入 Flash。
+
+首次试验中整组校验曾把已编程的 PF1 误报为空。补丁改为逐逻辑扇区检查，并从同一次 FSR 读取判断忙状态和校验错误。复测时写入后和复位后均准确报告第 0 扇区非空，擦除后报告全空。旧版扫描结果需要用新版重新检查后再用于判断空白区域。
 
 ## TC264 RAM 示例
 

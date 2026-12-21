@@ -45,7 +45,10 @@ require(run(direct, '-c', 'echo [adapter list]; shutdown'), r'^miniwiggler\s+\{.
 require(run(direct, '-f', 'board/infineon/tc264.cfg', '-c',
             'echo [adapter name]; echo [target names]; shutdown'),
         r'^miniwiggler$', r'tc26x\.cpu0', r'tc26x\.cpu1')
-print('Direct miniWiggler IFX DAP configuration OK')
+require(run(direct, '-f', 'board/infineon/tc264-pflash.cfg', '-c', 'flash banks', '-c', 'shutdown'),
+        r'pf0 .*0x80000000, size 0x00100000', r'pf1 .*0x80100000, size 0x00180000',
+        r'pf0_nc .*0xa0000000', r'pf1_nc .*0xa0100000')
+print('Direct miniWiggler IFX DAP and TC264 PFlash configuration OK')
 
 symbols = run(cross / 'tricore-elf-nm', '-g', '--defined-only', elf.parent / 'libilld.a')
 for driver in ['Asclin_Asc', 'I2c_I2c', 'Multican_Can', 'Qspi_SpiMaster', 'Vadc_Adc']:
