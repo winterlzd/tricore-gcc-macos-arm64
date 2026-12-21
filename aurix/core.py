@@ -4,12 +4,16 @@ import shutil
 import subprocess
 from pathlib import Path
 
-ROOT = Path(__file__).resolve().parents[1]
-TOOLS = ROOT / "tools/aurix"
-OCD = TOOLS / "direct/bin/openocd"
-USB = TOOLS / "bin/aurix-usb"
-GDB = TOOLS / "bin/tricore-elf-gdb"
-PREFIX = str(ROOT / "tools/tricore/bin/tricore-elf-")
+from . import packages
+from .install import APP, CACHE
+from .packages import ROOT, sdk_path
+
+OCD = sdk_path("tools/aurix/direct/bin/openocd")
+USB = sdk_path("tools/aurix/bin/aurix-usb")
+GDB = sdk_path("tools/aurix/bin/tricore-elf-gdb")
+TRICORE = sdk_path("tools/tricore")
+ILLD = sdk_path("build/illd")
+PREFIX = str(TRICORE / "bin/tricore-elf-")
 
 
 def load(path):
@@ -97,8 +101,8 @@ def doctor():
         gcc=PREFIX + "gcc",
         objcopy=PREFIX + "objcopy",
         nm=PREFIX + "nm",
-        cmake=shutil.which("cmake"),
-        illd=ROOT / "build/illd/src/TC26B",
+        cmake=packages.cmake(),
+        illd=ILLD / "src/TC26B",
     )
     return dict(
         tools={k: str(p) if p and Path(p).exists() else None for k, p in paths.items()},
@@ -108,11 +112,19 @@ def doctor():
     )
 
 
-def new(path, board):
+def new(path, board, progress=lambda msg: None, board_library=True):
+    if path.exists() or path.is_symlink():
+        raise FileExistsError(f"Project already exists: {path}")
     path = path.resolve()
+    if any(path.is_relative_to(folder.resolve()) for folder in (APP, CACHE)):
+        raise ValueError("Create projects outside the aurix installation and cache")
     config = BOARDS[board]
+    library = config.get("library") if board_library else None
+    packages.prepare(library, progress)
     shutil.copytree(ROOT / "templates" / config["template"], path)
-    (path / "aurix.json").write_text(json.dumps(dict(board=board), indent=2) + "\n")
+    (path / "aurix.json").write_text(
+        json.dumps({"board": board, "library": library}, indent=2) + "\n"
+    )
     (path / ".vscode").mkdir()
     launch = dict(
         name="AURIX CPU0 (aurix debug)",
@@ -130,10 +142,21 @@ def new(path, board):
         json.dumps(dict(version="0.2.0", configurations=[launch]), indent=2) + "\n"
     )
     (path / ".gitignore").write_text("build/\n")
-    return dict(project=str(path), board=board, **config)
+    return {**config, "project": str(path), "board": board, "library": library}
 
 
-def build(seekfree=None, longqiu=None):
+def build(seekfree=None, longqiu=None, progress=lambda msg: None):
+    project = Path("aurix.json")
+    library = (
+        load(project).get("library")
+        if project.is_file() and not (seekfree or longqiu)
+        else None
+    )
+    cmake, folder = packages.prepare(library, progress)
+    if library == "seekfree":
+        seekfree = folder
+    elif library == "longqiu":
+        longqiu = folder
     options = []
     if seekfree or longqiu:
         options = [
@@ -142,16 +165,18 @@ def build(seekfree=None, longqiu=None):
         ]
     command(
         [
-            "cmake",
+            cmake,
             "-S",
             ".",
             "-B",
             "build",
             f"-DCMAKE_TOOLCHAIN_FILE={ROOT}/cmake/tricore-toolchain.cmake",
+            f"-DTRICORE_TOOLCHAIN_ROOT={TRICORE}",
+            f"-DILLD_ROOT={ILLD}",
             *options,
         ]
     )
-    log = command(["cmake", "--build", "build", "--parallel", "6"])
+    log = command([cmake, "--build", "build", "--parallel", "6"])
     return dict(
         elf=str(Path("build/firmware.elf").resolve(strict=True)),
         log=log.splitlines()[-5:],

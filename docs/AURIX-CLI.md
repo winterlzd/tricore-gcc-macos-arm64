@@ -1,19 +1,36 @@
 # aurix CLI 与 MCP
 
-从仓库根目录运行，使用 Python 3.10+ 标准库。按 [AURIX 构建说明](AURIX.md) 准备 GCC、CMake、iLLD、直连 OpenOCD 和 GDB。`scripts/build-aurix.sh all` 包含 CLI 链接和 USB 枚举工具。已有旧版开发环境可运行 `scripts/build-aurix.sh cli`。`bin/aurix` 本身可直接执行。
+## 安装与快速开始
+
+面向 Apple Silicon Mac。准备 Xcode Command Line Tools（提供 `make`）和 Python 3.9+。预编译工具链的最低系统版本见 [README](../README.md)。从仓库根目录执行 `./install.sh`，或直接从 GitHub 安装。
 
 ```bash
-export PATH="$PWD/bin:$PATH"
+curl -fsSL https://raw.githubusercontent.com/winterlzd/tricore-gcc-macos-arm64/main/install.sh | bash
+```
+
+脚本把 CLI、模板和配置安装到 `~/.local/share/aurix/`，无需 `sudo`。重复安装会更新 CLI 并保留依赖缓存。脚本根据 `$SHELL` 为 zsh 写入 `.zshrc`，为 bash 写入 `.bashrc` 和登录配置文件。新开终端即可使用；如需在当前窗口直接使用，执行 `export PATH="$HOME/.local/share/aurix/bin:$PATH"`。
+
+```bash
+aurix new my_project --board seekfree-tc264
+cd my_project
 aurix doctor --json
 aurix list
 aurix flash-map --device TC264DA
-aurix new my_project --board seekfree-tc264
-cd my_project
 aurix build
 aurix flash --dry-run
 ```
 
-所有普通命令支持 `--json`，成功时输出一个对象，失败返回非零并输出 `error`。进度写入 stderr。`aurix.json` 保存板型。无文件参数时 `flash`、`verify` 和调试符号命令默认使用当前目录的 `build/firmware.elf`。
+首次 `aurix new` 需要联网，下载到 `~/Library/Caches/aurix/`，校验 SHA-256 后供多个工程共享。下载失败时不会创建工程目录，修复网络后可重试。`aurix build` 也会补齐缺失的缓存。缓存齐全后可离线新建和构建。
+
+- [tricore1 SDK](https://github.com/winterlzd/tricore-gcc-macos-arm64/releases/tag/tricore1) 下载约 231 MB，包含 TriCore GCC、TC26B iLLD、OpenOCD、GDB 和 USB 工具。
+- 优先使用 `PATH` 中的 CMake 3.20+，缺少时下载 Kitware CMake 4.1.2。不会修改系统 CMake。
+- `seekfree-tc264` 和 `longqiu-tc264` 分别下载下文所列的逐飞或龙邱源码。只使用 iLLD 时加 `--no-board-library`。
+
+执行 `aurix uninstall` 会停止调试服务，删除用户安装目录、依赖缓存、服务令牌、日志和脚本添加的 `PATH` 配置。已有项目、烧录备份、手动指定的库及仓库源码均保留。新开终端即可使用更新后的 `PATH`。
+
+开发 CLI 时也可直接运行仓库的 `bin/aurix`。按 [AURIX 构建说明](AURIX.md) 准备好的本地工具和 iLLD 会优先使用。`scripts/build-aurix.sh all` 包含 CLI 链接和 USB 枚举工具，已有旧版开发环境可运行 `scripts/build-aurix.sh cli`。
+
+所有普通命令支持 `--json`，成功时输出一个对象，失败返回非零并输出 `error`。进度写入 stderr。`aurix.json` 保存板型和板级库选择。无文件参数时 `flash`、`verify` 和调试符号命令默认使用当前目录的 `build/firmware.elf`。
 
 ## 接板前
 
@@ -98,7 +115,7 @@ curl -sS http://127.0.0.1:7290/mcp \
 
 `seekfree-tc264`、`longqiu-tc264` 共用 TC26B 官方 iLLD 工程。检查板上晶振是否为 **20 MHz**，默认 PLL 目标 **200 MHz**。模板采用 BMHD0 内部启动模式，入口 `0x80000020`，CRC32 按六个大端字计算并校验反码。两个 CPU 各有栈、ISP 和 CSA，CPU0 初始化数据区与时钟并启动 CPU1。两个心跳变量和 `motor_speed` 供调试，无外设输出。开发模板禁用看门狗和中断，256 个中断入口和 8 个 Trap 入口默认进入 `fault`。实际控制应用应提供处理程序、看门狗策略及板级安全初始化。
 
-外部源码不随仓库分发。以下两种方式择一，在默认大小写不敏感的 macOS 文件系统编译验证。CMake 缓存路径，切换回纯 iLLD 时使用新的构建目录。
+外部源码不随仓库分发。新项目默认使用所选板型对应的缓存库。可用以下任一参数为本次构建指定本地源码，覆盖自动选择。旧工程未设置 `library` 时保留原来的 CMake 库选择。库已在默认大小写不敏感的 macOS 文件系统编译验证。CMake 缓存路径，切换回纯 iLLD 时使用新的构建目录。
 
 ```bash
 aurix build --seekfree-root /path/to/Seekfree_TC264_Opensource_Library

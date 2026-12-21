@@ -1,1 +1,1 @@
-{"template":"tc264","adapter":"seekfree","device":"TC264DA","xtal_hz":20000000}
+{"template":"tc264","adapter":"seekfree","library":"seekfree","device":"TC264DA","xtal_hz":20000000}

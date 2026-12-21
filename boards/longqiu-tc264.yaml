@@ -1,1 +1,1 @@
-{"template":"tc264","adapter":"longqiu","device":"TC264DA","xtal_hz":20000000}
+{"template":"tc264","adapter":"longqiu","library":"longqiu","device":"TC264DA","xtal_hz":20000000}

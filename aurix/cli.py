@@ -3,7 +3,7 @@ import json
 import sys
 from pathlib import Path
 
-from . import core, daemon, mcp
+from . import core, daemon, install, mcp
 from .flash import geometry
 from .service import prepare
 
@@ -31,6 +31,9 @@ def parser():
     common.add_argument("--adapter", choices=core.ADAPTERS)
     for name in ("list", "doctor", "mcp"):
         sub.add_parser(name)
+    sub.add_parser(
+        "uninstall", help="Remove the user installation, cache and PATH entries"
+    )
     vendor = sub.add_parser("build").add_mutually_exclusive_group()
     vendor.add_argument("--seekfree-root", type=Path)
     vendor.add_argument("--longqiu-driver", type=Path)
@@ -40,6 +43,7 @@ def parser():
     new = sub.add_parser("new")
     new.add_argument("path", type=Path)
     new.add_argument("--board", choices=core.BOARDS, required=True)
+    new.add_argument("--no-board-library", action="store_true", help="Use iLLD only")
     for name in (
         "probe",
         "info",
@@ -97,10 +101,14 @@ def dispatch(op, args, progress):
         raise ValueError("--live requires --dry-run")
     if op == "doctor":
         return core.doctor()
+    if op == "uninstall":
+        return install.uninstall()
     if op == "new":
-        return core.new(args["path"], args["board"])
+        return core.new(
+            args["path"], args["board"], progress, not args["no_board_library"]
+        )
     if op == "build":
-        return core.build(args["seekfree_root"], args["longqiu_driver"])
+        return core.build(args["seekfree_root"], args["longqiu_driver"], progress)
     if op == "daemon":
         return (
             daemon.serve()

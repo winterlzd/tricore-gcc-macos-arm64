@@ -1,0 +1,155 @@
+import hashlib
+import json
+import os
+import shutil
+import subprocess
+import tarfile
+import tempfile
+import unittest
+from pathlib import Path
+from unittest.mock import patch
+
+from aurix import core, packages
+
+
+class InstallationTests(unittest.TestCase):
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.home = Path(temp.name) / "用户 home"
+        self.home.mkdir()
+        self.app = self.home / ".local/share/aurix"
+        self.cli = self.app / "bin/aurix"
+        self.cache = self.home / "Library/Caches/aurix"
+        self.env = dict(os.environ, HOME=str(self.home), SHELL="/bin/zsh")
+        self.env.pop("ZDOTDIR", None)
+
+    def run_cli(self, *cmd, check=True):
+        return subprocess.run(
+            cmd,
+            env=self.env,
+            cwd=self.home,
+            capture_output=True,
+            text=True,
+            check=check,
+        )
+
+    def test_install_upgrade_and_uninstall(self):
+        profile = self.home / ".zshrc"
+        profile.write_bytes(b"export KEEP=1")
+        for _ in range(2):
+            self.run_cli(core.ROOT / "install.sh")
+        self.assertEqual(profile.read_text().count("# >>> aurix CLI >>>"), 1)
+        self.assertFalse(self.cache.exists())
+        self.assertFalse((self.app / "tools").exists())
+        for folder in (self.app, self.cache):
+            result = self.run_cli(
+                self.cli,
+                "new",
+                folder / "project",
+                "--board",
+                "seekfree-tc264",
+                "--json",
+                check=False,
+            )
+            self.assertNotEqual(result.returncode, 0)
+            self.assertIn("outside", json.loads(result.stdout)["error"])
+            self.assertFalse(self.cache.exists())
+        found = self.run_cli("bash", "-c", 'source "$HOME/.zshrc"; command -v aurix')
+        self.assertEqual(Path(found.stdout.strip()), self.cli)
+        self.cache.mkdir(parents=True)
+        (self.cache / ".aurix-cache").touch()
+        for file in packages.SDK_FILES:
+            target = self.cache / packages.SDK.name / file
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.touch()
+        cmake = self.cache / packages.CMAKE.name / packages.CMAKE_BIN
+        cmake.parent.mkdir(parents=True)
+        cmake.touch()
+        project = self.home / "project"
+        result = self.run_cli(
+            self.cli,
+            "new",
+            project,
+            "--board",
+            "seekfree-tc264",
+            "--no-board-library",
+            "--json",
+        )
+        self.assertEqual(json.loads(result.stdout)["board"], "seekfree-tc264")
+        launch = json.loads((project / ".vscode/launch.json").read_text())
+        self.assertIn(str(self.cache), launch["configurations"][0]["miDebuggerPath"])
+        result = self.run_cli(self.cli, "uninstall", "--json")
+        self.assertTrue(json.loads(result.stdout)["uninstalled"])
+        self.assertFalse(self.app.exists())
+        self.assertFalse(self.cache.exists())
+        self.assertTrue((project / "main.c").is_file())
+        self.assertEqual(profile.read_bytes(), b"export KEEP=1")
+
+    def test_bash_profiles_and_unmanaged_data(self):
+        self.env["SHELL"] = "/bin/bash"
+        profile = self.home / ".profile"
+        profile.write_text("# original\n")
+        self.run_cli(core.ROOT / "install.sh")
+        self.assertFalse((self.home / ".bash_profile").exists())
+        self.assertIn("aurix", profile.read_text())
+        self.cache.mkdir(parents=True)
+        other = self.cache / "keep"
+        other.touch()
+        self.assertNotEqual(
+            self.run_cli(self.cli, "uninstall", check=False).returncode, 0
+        )
+        self.assertTrue(other.is_file())
+        self.cache.rename(self.home / "other")
+        self.run_cli(self.cli, "uninstall")
+        self.assertFalse((self.home / ".bashrc").exists())
+        self.assertEqual(profile.read_text(), "# original\n")
+
+    def test_cache_reuse_and_repair(self):
+        sdk = self.cache / "sdk"
+        archive = self.home / "sdk.tar.gz"
+        source = self.home / "file"
+        source.write_bytes(b"source")
+        with tarfile.open(archive, "w:gz") as tar:
+            tar.add(source, "root/tool")
+        digest = hashlib.sha256(source.read_bytes()).hexdigest()
+        library = ("repo", "commit", "", {"header.h": digest})
+        calls = []
+        run = subprocess.run
+
+        def fake_curl(args, **kwargs):
+            if args[0] != "curl":
+                return run(args, **kwargs)
+            calls.append(args[-1])
+            shutil.copyfile(
+                archive if args[-1] == packages.SDK_URL else source, args[-2]
+            )
+
+        with (
+            patch.multiple(
+                packages,
+                CACHE=self.cache,
+                SDK=sdk,
+                SDK_SHA=hashlib.sha256(archive.read_bytes()).hexdigest(),
+                SDK_FILES=["tool"],
+                LIBRARIES={"longqiu": library},
+                cmake=lambda: Path("cmake"),
+            ),
+            patch.object(subprocess, "run", fake_curl),
+        ):
+            project = self.home / "one"
+            core.new(project, "longqiu-tc264")
+            self.assertEqual(
+                json.loads((project / "aurix.json").read_text())["library"], "longqiu"
+            )
+            core.new(self.home / "two", "longqiu-tc264")
+            self.assertEqual(len(calls), 2)
+            (self.cache / "longqiu-commit/header.h").unlink()
+            source.write_bytes(b"corrupt")
+            with self.assertRaisesRegex(ValueError, "SHA-256 mismatch"):
+                core.new(self.home / "three", "longqiu-tc264")
+            self.assertFalse((self.home / "three").exists())
+            source.write_bytes(b"source")
+            core.new(self.home / "three", "longqiu-tc264")
+            self.assertEqual(calls.count(packages.SDK_URL), 1)
+            self.assertEqual(len(calls), 4)

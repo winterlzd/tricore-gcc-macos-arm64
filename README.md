@@ -7,6 +7,16 @@ source patches and relocation checks.
 提供 macOS Apple Silicon 原生预编译工具链、构建补丁、宿主动态库打包和验证脚本。
 这是社区构建与便携发行项目，不代表 Infineon 官方发行版。
 
+## 一键安装 aurix CLI
+
+在装有 Xcode Command Line Tools 和 Python 3.9+ 的 Apple Silicon Mac 上，打开终端运行以下命令即可安装，无需克隆仓库或使用 `sudo`。
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/winterlzd/tricore-gcc-macos-arm64/main/install.sh | bash
+```
+
+脚本会自动将 `aurix` 加入 zsh 或 bash 的 `PATH`。新开终端后即可[创建并构建第一个项目](#aurix-调试与外设开发)。首次创建项目时会自动下载所需的工具链和库。
+
 ## 当前版本和支持范围
 
 | 项目 | 当前发行内容 |
@@ -60,16 +70,17 @@ cmake --build /你的构建目录
 
 ## AURIX 调试与外设开发
 
-仓库提供 [aurix CLI、常驻调试服务和 MCP](docs/AURIX-CLI.md)。配置好下方工具链后，可先离线生成并检查 TC264 双核工程。
+安装 [aurix CLI](#一键安装-aurix-cli) 后，在任意工作目录创建逐飞 TC264 项目、编译固件并离线预演烧录。常驻调试服务和 MCP 的用法见 [CLI 文档](docs/AURIX-CLI.md)。
 
 ```bash
-export PATH="$PWD/bin:$PATH"
-aurix doctor
 aurix new my_project --board seekfree-tc264
 cd my_project
+aurix doctor
 aurix build
 aurix flash --dry-run
 ```
+
+`aurix new` 自动下载 SDK、所选板型的库和缺少的 CMake，存放在 `~/Library/Caches/aurix/`。龙邱板使用 `--board longqiu-tc264`。再次创建同板型项目可复用缓存。`aurix uninstall` 删除 CLI、缓存和安装脚本写入的 `PATH` 配置，保留项目文件。
 
 首次连接 miniWiggler 会复位开发板。新 Flash 模板和 CLI 尚未实机验证，接车前先断开执行器电源。
 
