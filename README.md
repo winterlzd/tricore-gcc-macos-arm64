@@ -7,6 +7,8 @@ source patches and relocation checks.
 提供 macOS Apple Silicon 原生预编译工具链、构建补丁、宿主动态库打包和验证脚本。
 这是社区构建与便携发行项目，不代表 Infineon 官方发行版。
 
+**2026-12-21 实板验证通过**：在 Apple Silicon Mac 上完成了英飞凌 AURIX TC264DA 的工程创建、交叉编译、USB 烧录和上板运行。逐飞核心板的 LED 持续闪烁，全程使用 macOS。[查看实测记录与复现步骤](docs/AURIX-CLI.md#逐飞-tc264da-闪灯实测) · [闪灯源码](examples/tc264/seekfree-blink.c)
+
 ## 一键安装 aurix CLI
 
 在装有 Xcode Command Line Tools 和 Python 3.9+ 的 Apple Silicon Mac 上，打开终端运行以下命令即可安装，无需克隆仓库或使用 `sudo`。
@@ -82,7 +84,7 @@ aurix flash --dry-run
 
 `aurix new` 自动下载 SDK、所选板型的库和缺少的 CMake，存放在 `~/Library/Caches/aurix/`。龙邱板使用 `--board longqiu-tc264`。再次创建同板型项目可复用缓存。`aurix uninstall` 删除 CLI、缓存和安装脚本写入的 `PATH` 配置，保留项目文件。
 
-首次连接 miniWiggler 会复位开发板。新 Flash 模板和 CLI 尚未实机验证，接车前先断开执行器电源。
+首次连接 miniWiggler 会复位开发板。接板前先断开电机等执行器电源。上面的命令只进行离线预演，实际烧录请参考[逐飞 TC264DA 闪灯实测](docs/AURIX-CLI.md#逐飞-tc264da-闪灯实测)。
 
 在 Apple Silicon 上从源码构建 tricore-oss OpenOCD、TriCore GDB 和 USB 检测工具，
 并用现有 GCC 编译 Infineon iLLD TC26B 示例：

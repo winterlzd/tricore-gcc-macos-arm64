@@ -32,13 +32,48 @@ aurix flash --dry-run
 
 所有普通命令支持 `--json`，成功时输出一个对象，失败返回非零并输出 `error`。进度写入 stderr。`aurix.json` 保存板型和板级库选择。无文件参数时 `flash`、`verify` 和调试符号命令默认使用当前目录的 `build/firmware.elf`。
 
+## 逐飞 TC264DA 闪灯实测
+
+2026-12-21，在 Apple Silicon Mac 上使用 `aurix` 创建逐飞工程、编译固件并通过 USB 写入片上程序 Flash。烧录成功后，现场观察到核心板 LED 持续闪烁，确认固件已在实板运行。
+
+| 项目 | 本次实测配置 |
+| --- | --- |
+| 主机 | macOS 27.2.1（26B131），arm64 |
+| 工具链 | `tricore1` SDK，TriCore GCC 13.4.1，TC26B iLLD，逐飞 GPIO 库 |
+| 核心板 | `seekfree-tc264`，烧录备份记录的芯片 ID 为 `0x05476852`（TC264DA BC） |
+| 下载器 | `DAS JDS TriBoard TC3XX V2.0`，USB `058b:0043`，逐飞配置 2 MHz |
+| 固件 | `build/firmware.elf`，涉及 `PF0:S0` 和 `PF0:S1` |
+| 闪灯程序 | CPU0 使用 STM0 定时，每 500 ms 调用 `gpio_toggle_level(P20_9)`，设计周期 1 秒。CPU1 空闲。 |
+
+### 复现步骤
+
+安装 CLI 后，在仓库根目录执行以下命令。默认模板使用调试变量演示双核运行，需将新工程的 `main.c` 换成[实测闪灯示例](../examples/tc264/seekfree-blink.c)。
+
+```bash
+aurix new tc264_blink --board seekfree-tc264
+cp examples/tc264/seekfree-blink.c tc264_blink/main.c
+cd tc264_blink
+aurix list
+aurix build
+aurix flash --dry-run
+```
+
+**首次连接会复位开发板，烧录会覆盖原程序。** 先断开电机等执行器电源，确认 LED 引脚为 `P20_9`，并核对预演列出的扇区。若板型不同，请按原理图修改 `LED_PIN` 后重新编译和预演。确认可以写入后执行以下命令。
+
+```bash
+aurix flash
+aurix reset
+```
+
+观察用户 LED 是否交替亮灭。本次确认了烧录和闪灯，未单独测量闪烁频率，也未验证断电重启或 TC264D 型号。
+
 ## 接板前
 
 **首次连接会硬件复位，可能触发已有程序。请在独立实验板上操作，断开电机等执行器电源，保证供电稳定。** `list`、`doctor`、`flash-map`、`daemon start` 和普通 `flash --dry-run` 不连接目标。`probe`、`info` 和其他在线命令自动启动服务并复用连接。仅支持单个 `058b:0043` 直连下载器。切换下载器或工程前先停止服务。
 
 `--adapter seekfree|longqiu|miniwiggler-v3|triboard` 选择通信参数，工程默认采用板型配置，工程外默认 `miniwiggler-v3`。同一 VID/PID 可对应不同产品，USB 名称仅供参考。逐飞 2 MHz 有历史实测，龙邱和 TriBoard 的 1 MHz 是试用值。TriBoard V3.5 曾出现 OSTATE 读取失败。
 
-复用 TC26x 双核引导配置，读取 SCU_CHIPID 和两个 CPU_ID，接受 TC264DA BC `0x05476852` 和 TC264D BC `0x05466052`。`--device` 可以限制期望型号。模板默认要求 TC264DA。历史脚本只验证过 TC264DA 的 RAM 和 PF1 S0 小段编程，TC264D、新 CLI、PF0 启动与断电再启动仍待实测。
+复用 TC26x 双核引导配置，读取 SCU_CHIPID 和两个 CPU_ID，接受 TC264DA BC `0x05476852` 和 TC264D BC `0x05466052`。`--device` 可以限制期望型号。模板默认要求 TC264DA。历史脚本验证过 TC264DA 的 RAM 和 PF1 S0 小段编程，CLI 的 PF0 烧录和运行结果见[逐飞 TC264DA 闪灯实测](#逐飞-tc264da-闪灯实测)。
 
 ```bash
 aurix probe
