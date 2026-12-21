@@ -67,7 +67,8 @@ def install():
             changes[path] = (b"\n" if newline else b"") + BLOCK
         (stage / RECEIPT.name).write_text(json.dumps(files) + "\n")
         old = Path(tmp) / "previous"
-        if APP.exists():
+        upgrading = APP.exists()
+        if upgrading:
             APP.rename(old)
         try:
             stage.rename(APP)
@@ -79,6 +80,11 @@ def install():
             with path.open("ab") as stream:
                 stream.write(content)
     print(f"Installed {APP}/bin/aurix")
+    if upgrading:
+        print(
+            "If the daemon is running, finish debugging and run aurix daemon stop. "
+            "The next online command will load the updated code."
+        )
     print(
         'Open a new terminal or run: export PATH="$HOME/.local/share/aurix/bin:$PATH"'
     )

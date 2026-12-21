@@ -1,16 +1,43 @@
 import json
+import plistlib
 import struct
 import subprocess
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
-from aurix import flash, mcp
+from aurix import core, flash, mcp
 from aurix.core import DEVICES, ROOT
 from aurix.image import BASE, END, read_image
 
 DEVICE = DEVICES["TC264DA"]
 PF1 = 0xA0100000
+
+
+class AdapterTests(unittest.TestCase):
+    def probe_name(self, root):
+        with (
+            patch.object(core, "command", return_value="bus 0 address 4 058b:0043 USB"),
+            patch.object(core.shutil, "which", return_value="/usr/sbin/ioreg"),
+            patch.object(
+                core.subprocess, "check_output", return_value=plistlib.dumps(root)
+            ),
+        ):
+            return core.adapters()[0]["name"]
+
+    def test_ioreg_root_formats(self):
+        probe = {"idVendor": 0x058B, "idProduct": 0x43, "USB Product Name": "DAS"}
+        hub = {"IORegistryEntryChildren": [probe]}
+        for root in (hub, [hub], probe):
+            with self.subTest(root=root):
+                self.assertEqual(self.probe_name(root), "DAS")
+
+    def test_unexpected_ioreg_nodes_keep_usb_name(self):
+        invalid_name = {"idVendor": 0x058B, "idProduct": 0x43, "USB Product Name": 1}
+        for root in ("unknown", [42], {"IORegistryEntryChildren": 1}, {}, invalid_name):
+            with self.subTest(root=root):
+                self.assertEqual(self.probe_name(root), "USB")
 
 
 class FakeTarget:

@@ -77,16 +77,22 @@ def adapters():
     probes = [d for d in result if d["usb"] == "058b:0043"]
     if len(probes) == 1 and shutil.which("ioreg"):
         try:
-            nodes = plistlib.loads(
+            root = plistlib.loads(
                 subprocess.check_output(["ioreg", "-a", "-p", "IOUSB", "-l"], timeout=5)
             )
+            # ioreg can return a single registry dictionary or a list of roots.
+            nodes = root if isinstance(root, list) else [root]
             while nodes:
                 node = nodes.pop()
-                nodes.extend(node.get("IORegistryEntryChildren", []))
+                if not isinstance(node, dict):
+                    continue
+                children = node.get("IORegistryEntryChildren")
+                if isinstance(children, list):
+                    nodes.extend(children)
                 if node.get("idVendor") == 0x058B and node.get("idProduct") == 0x43:
-                    probes[0]["name"] = (
-                        node.get("USB Product Name") or probes[0]["name"]
-                    )
+                    name = node.get("USB Product Name")
+                    if isinstance(name, str) and name:
+                        probes[0]["name"] = name
                     break
         except (OSError, subprocess.SubprocessError, plistlib.InvalidFileException):
             pass

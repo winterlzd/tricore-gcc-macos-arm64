@@ -31,6 +31,9 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
 
+      - name: Test AURIX USB adapter discovery
+        run: python3 -m unittest discover -s tests -p test_aurix.py -k AdapterTests -v
+
       - name: Print host environment
         run: |
           sw_vers
