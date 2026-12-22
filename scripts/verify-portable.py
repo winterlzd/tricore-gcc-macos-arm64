@@ -33,18 +33,19 @@ def run(command, cwd=None, traced=False, isolated=False):
         'LC_ALL': 'C',
         'TMPDIR': os.environ.get('TMPDIR', '/tmp'),
     }
-    if traced:
-        env['DYLD_PRINT_LIBRARIES'] = '1'
     if isolated and args.deny_path:
         rules = ' '.join(
             '(subpath ' + json.dumps(p, ensure_ascii=False) + ')'
             for p in args.deny_path
         )
         profile = '(version 1) (allow default) (deny file-read* ' + rules + ')'
-        # Platform-signed launchers clear DYLD_*; set tracing after they start.
+        # Trace only the toolchain. Some CI hosts also trace sandbox-exec itself
+        # if DYLD_PRINT_LIBRARIES is exported to the launcher process.
         if traced:
             command = ['/usr/bin/env', 'DYLD_PRINT_LIBRARIES=1', *command]
         command = ['/usr/bin/sandbox-exec', '-p', profile, *command]
+    elif traced:
+        env['DYLD_PRINT_LIBRARIES'] = '1'
     proc = subprocess.run(command, env=env, cwd=cwd, text=True, capture_output=True)
     if proc.returncode:
         raise RuntimeError('Command failed: ' + repr(command) + '\n' + proc.stderr)
