@@ -10,6 +10,8 @@ from pathlib import Path
 
 from .image import BASE, PAGE, check_boot, ranges, read_image
 
+CHUNK = 1024
+
 
 @dataclass(frozen=True)
 class Sector:
@@ -55,9 +57,13 @@ def nonblank(t, bank):
     return used
 
 
+def read_block(t, addr, size):
+    return b"".join(x.to_bytes(4, "little") for x in t.words(addr, size // 4))
+
+
 def read_pages(t, addr, size, data, gaps):
     try:
-        words = t.words(addr, size // 4)
+        block = read_block(t, addr, size)
     except RuntimeError:
         if size == PAGE:
             gaps.add(addr)
@@ -66,7 +72,6 @@ def read_pages(t, addr, size, data, gaps):
         read_pages(t, addr, half, data, gaps)
         read_pages(t, addr + half, half, data, gaps)
         return
-    block = b"".join(x.to_bytes(4, "little") for x in words)
     for i in range(0, size, PAGE):
         data[addr + i] = block[i : i + PAGE]
 
@@ -76,8 +81,8 @@ def scan(t, sectors):
     data, gaps = {}, set()
     for s in sectors:
         if s.index in occupied[s.bank]:
-            for a in range(s.start, s.start + s.size, 1024):
-                read_pages(t, a, 1024, data, gaps)
+            for a in range(s.start, s.start + s.size, CHUNK):
+                read_pages(t, a, CHUNK, data, gaps)
     return data, gaps
 
 
@@ -116,11 +121,23 @@ def merge(block, mask, previous):
     return bytes(a if valid else b for a, valid, b in zip(block, mask, previous))
 
 
+def chunks(pages):
+    # Never read across holes, which can contain unreadable ECC pages.
+    for lo, hi in ranges(pages):
+        stop = int(hi, 0)
+        for start in range(int(lo, 0), stop, CHUNK):
+            yield start, min(start + CHUNK, stop)
+
+
 def verify(t, pages):
-    for a, (block, mask) in pages.items():
-        actual = b"".join(x.to_bytes(4, "little") for x in t.words(a, PAGE // 4))
-        if merge(block, mask, actual) != actual:
-            raise ValueError(f"Verify failed at page {a:#x}")
+    for start, end in chunks(pages):
+        data = read_block(t, start, end - start)
+        for offset in range(0, end - start, PAGE):
+            a = start + offset
+            block, mask = pages[a]
+            actual = data[offset : offset + PAGE]
+            if merge(block, mask, actual) != actual:
+                raise ValueError(f"Verify failed at page {a:#x}")
 
 
 def program(t, s, pages, progress):
@@ -128,15 +145,13 @@ def program(t, s, pages, progress):
     with tempfile.TemporaryDirectory(dir="/tmp", prefix="aurix-") as folder:
         file = Path(folder) / "chunk.bin"
         base = int(t.device["pflash"][s.bank]["base"], 0)
-        for lo, hi in ranges(pages):
-            for a in range(int(lo, 0), int(hi, 0), 1024):
-                end = min(a + 1024, int(hi, 0))
-                chunk = {p: pages[p] for p in range(a, end, PAGE)}
-                file.write_bytes(b"".join(chunk.values()))
-                progress(f"{s.name} write {a:#x}..{end:#x}")
-                t.check_stopped()
-                t.call(f"flash write_bank {s.bank} {file} {a - base:#x}")
-                verify(t, {p: (v, b"\1" * PAGE) for p, v in chunk.items()})
+        for a, end in chunks(pages):
+            chunk = {p: pages[p] for p in range(a, end, PAGE)}
+            file.write_bytes(b"".join(chunk.values()))
+            progress(f"{s.name} write {a:#x}..{end:#x}")
+            t.check_stopped()
+            t.call(f"flash write_bank {s.bank} {file} {a - base:#x}")
+            verify(t, {p: (v, b"\1" * PAGE) for p, v in chunk.items()})
 
 
 def transaction(t, device, op, args, progress=lambda msg: None):

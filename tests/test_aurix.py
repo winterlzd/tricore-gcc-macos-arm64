@@ -5,7 +5,7 @@ import subprocess
 import tempfile
 import unittest
 from pathlib import Path
-from unittest.mock import patch
+from unittest.mock import call, patch
 
 from aurix import core, flash, mcp
 from aurix.core import DEVICES, ROOT
@@ -146,6 +146,32 @@ class Tests(unittest.TestCase):
             target, DEVICE, "erase", dict(self.args, bank="PF1", sector=0)
         )
         self.assertIsNone(target.data)
+
+    def test_flash_batched_readback(self):
+        target = FakeTarget()
+        self.file.write_bytes(b"X" * 16384)
+        with patch.object(target, "words", wraps=target.words) as words:
+            flash.transaction(target, DEVICE, "flash", dict(self.args, address=PF1))
+        reads = [call(PF1 + offset, 256) for offset in range(0, 16384, 1024)]
+        self.assertEqual(words.call_args_list, reads * 2)
+
+    def test_verify_sparse_mask_and_failure(self):
+        target = FakeTarget(bytearray(b"X" * 16384))
+        target.gap = PF1 + 1056
+        pages = {PF1 + i: (b"X" * 32, b"\1" * 32) for i in range(0, 1056, 32)}
+        pages[PF1 + 1088] = (b"X" + bytes(31), b"\1" + bytes(31))
+        with patch.object(target, "words", wraps=target.words) as words:
+            flash.verify(target, pages)
+        self.assertEqual(
+            words.call_args_list,
+            [call(PF1, 256), call(PF1 + 1024, 8), call(PF1 + 1088, 8)],
+        )
+        target.data[1023] = 0
+        with self.assertRaisesRegex(ValueError, f"Verify failed at page {PF1 + 992:#x}"):
+            flash.verify(target, pages)
+        target.gap = PF1 + 32
+        with self.assertRaisesRegex(RuntimeError, "ECC"):
+            flash.verify(target, pages)
 
     def test_gap_blocks_erase(self):
         target = FakeTarget(bytearray(16384))
