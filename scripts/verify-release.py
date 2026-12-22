@@ -24,12 +24,7 @@ def verify(assets, root, online):
 
     run("ditto", "-xk", assets / "TricoreKit-macos-arm64.zip", root)
     run("codesign", "--verify", "--deep", "--strict", app)
-    run("tar", "-xzf", assets / "aurix-cli.tar.gz")
-    run("bash", cli / "install.sh")
     installed = root / ".local/share/aurix"
-    for client in (backend, installed):
-        if (client / "aurix/sdk.py").read_bytes() != (assets / "sdk.py").read_bytes():
-            raise RuntimeError(f"Incorrect SDK pin in {client}")
 
     def invoke(client, *args, cwd=root):
         try:
@@ -53,7 +48,20 @@ exec /usr/bin/curl "$@"
         import plistlib
         version = plistlib.loads((app / "Contents/Info.plist").read_bytes())["CFBundleShortVersionString"]
         env.update(PATH=str(root) + ":" + env["PATH"], SDK_ARCHIVE=str(sdk), VERSION="v" + version)
-    invoke(installed, "setup")
+    # Start with only the application, then install the CLI and reuse its cache.
+    result = run(backend / "bin/aurix", "--events", "setup", stdout=subprocess.PIPE)
+    events = [json.loads(line) for line in result.stdout.splitlines()]
+    stages = {e["progress"]["stage"] for e in events if isinstance(e.get("progress"), dict)}
+    if installed.exists() or not {"download", "checksum", "extract"}.issubset(stages):
+        raise RuntimeError("Standalone GUI setup did not report the SDK download")
+    run("tar", "-xzf", assets / "aurix-cli.tar.gz")
+    run("bash", cli / "install.sh")
+    for client in (backend, installed):
+        if (client / "aurix/sdk.py").read_bytes() != (assets / "sdk.py").read_bytes():
+            raise RuntimeError(f"Incorrect SDK pin in {client}")
+    cached = run(installed / "bin/aurix", "--events", "setup", stdout=subprocess.PIPE)
+    if any("progress" in json.loads(line) for line in cached.stdout.splitlines()):
+        raise RuntimeError("CLI missed the shared SDK cache")
     tools = invoke(installed, "doctor")["tools"]
     if not all(tools.values()) or tools != invoke(backend, "doctor")["tools"]:
         raise RuntimeError(f"Missing or inconsistent tools: {tools}")

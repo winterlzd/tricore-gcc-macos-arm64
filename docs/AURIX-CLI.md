@@ -22,7 +22,9 @@ aurix build
 aurix flash --dry-run
 ```
 
-首次 `aurix new` 需要联网，下载到 `~/Library/Caches/aurix/`，校验 SHA-256 后供多个工程共享。下载失败时不会创建工程目录，修复网络后可重试。`aurix build` 也会补齐缺失的缓存。缓存齐全后可离线新建和构建。
+安装脚本显示 CLI 安装总进度。`aurix setup`、`aurix new` 和 `aurix build` 按需下载 SDK、CMake 和板级库。终端会按文件显示下载进度、字节数、速度及校验状态。服务器未返回文件大小时先显示已下载的字节数。可用 `--tui` 强制开启进度条，`--no-tui` 改为日志，`--events` 输出结构化事件。
+
+下载的文件经 SHA-256 校验后保存在 `~/Library/Caches/aurix/`，多个工程和 TricoreKit 共用。若 TricoreKit 已准备好依赖，CLI 会直接复用。下载失败时不会创建工程目录，修复网络后可重试。缓存齐全后可离线新建和构建。
 
 - [v1.1.0 SDK](https://github.com/winterlzd/tricore-gcc-macos-arm64/releases/download/v1.1.0/aurix-sdk-macos-arm64.tar.gz) 约 206 MiB，包含 TriCore GCC、TC2xx iLLD、OpenOCD、GDB 和 USB 工具，面向 Apple Silicon 和 macOS 13+。CLI 和 TricoreKit 共用 `sdk-v1.1.0-<SHA256 前 12 位>` 缓存，旧版本缓存可保留。
 - 优先使用 `PATH` 中的 CMake 3.20+，缺少时下载 Kitware CMake 4.1.2。不会修改系统 CMake。

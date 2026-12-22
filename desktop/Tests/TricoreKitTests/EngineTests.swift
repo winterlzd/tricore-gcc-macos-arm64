@@ -3,6 +3,22 @@ import Testing
 
 @testable import TricoreKit
 
+@Test @MainActor func toolchainDownload() throws {
+    let decoder = JSONDecoder()
+    decoder.keyDecodingStrategy = .convertFromSnakeCase
+    let json = #"{"phase":"package","stage":"download","detail":"aurix-sdk.tar.gz","done":256,"total":1024,"bytes_per_second":4096}"#
+    guard case .package(let item) = try decoder.decode(Update.self, from: Data(json.utf8)) else {
+        Issue.record("Expected SDK download progress")
+        return
+    }
+    #expect(item.fraction == 0.25 && item.bytesPerSecond == 4096)
+    let model = Workspace()
+    model.requestSetup()
+    #expect(model.showingSetup && !model.busy)
+    model.deferSetup()
+    #expect(!model.showingSetup)
+}
+
 @Test @MainActor func offlineProgressAndPlan() async throws {
     let folder = FileManager.default.temporaryDirectory.appending(path: "固件 \(UUID())", directoryHint: .isDirectory)
     try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)

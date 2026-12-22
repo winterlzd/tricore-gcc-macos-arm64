@@ -7,6 +7,7 @@ import re
 import shutil
 import subprocess
 import tempfile
+import time
 from pathlib import Path
 
 from .install import CACHE
@@ -106,26 +107,53 @@ def cmake():
     return CMAKE / CMAKE_BIN
 
 
+def content_length(headers):
+    # curl records every redirect and retry. Only the final successful response
+    # describes the file on disk. Never forward cookies or signed URLs to clients.
+    response = headers.read_bytes().split(b"HTTP/")[-1]
+    if not re.match(rb"\S+ 2\d\d\b", response):
+        return 0
+    length = re.search(rb"(?im)^content-length:[ \t]*(\d+)\s*$", response)
+    return int(length[1]) if length else 0
+
+
+def transfer(url, target, report):
+    with tempfile.NamedTemporaryFile(dir=target.parent) as temp:
+        headers = Path(temp.name)
+        args = ["curl", "-q", "-fsSL", "--proto", "=https", "--retry", "2",
+                "--connect-timeout", "20", "-D", headers, "-o", target, url]
+        with subprocess.Popen(args) as process:
+            try:
+                while True:
+                    try:
+                        code = process.wait(timeout=0.15)
+                    except subprocess.TimeoutExpired:
+                        if target.exists():
+                            report(target.stat().st_size, content_length(headers))
+                        continue
+                    if code:
+                        raise subprocess.CalledProcessError(code, args)
+                    break
+            finally:
+                if process.poll() is None:
+                    process.terminate()
+
+
 def download(url, target, expected, progress):
-    progress(f"Downloading {url.rsplit('/', 1)[-1]}")
+    name = url.rsplit('/', 1)[-1]
     target.parent.mkdir(parents=True, exist_ok=True)
-    subprocess.run(
-        [
-            "curl",
-            "-q",
-            "-fsSL",
-            "--proto",
-            "=https",
-            "--retry",
-            "2",
-            "--connect-timeout",
-            "20",
-            "-o",
-            target,
-            url,
-        ],
-        check=True,
-    )
+    start = time.monotonic()
+
+    def report(done, total, stage="download"):
+        elapsed = max(0.001, time.monotonic() - start)
+        progress(dict(phase="package", detail=name, stage=stage, done=done,
+                      total=total, bytes_per_second=int(done / elapsed)))
+
+    report(0, 0)
+    transfer(url, target, report)
+    size = target.stat().st_size
+    report(size, size)
+    report(size, size, "checksum")
     if sha256(target) != expected:
         raise ValueError(f"SHA-256 mismatch: {url}")
 
@@ -140,6 +168,9 @@ def ensure(folder, files, progress, archive=None, base_url=None):
             url, digest = archive
             bundle = Path(tmp) / "download.tar.gz"
             download(url, bundle, digest, progress)
+            size = bundle.stat().st_size
+            progress(dict(phase="package", detail=url.rsplit('/', 1)[-1], stage="extract",
+                          done=size, total=size))
             subprocess.run(
                 ["tar", "-xzf", bundle, "-C", stage, "--strip-components=1"], check=True
             )

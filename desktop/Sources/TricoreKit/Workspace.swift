@@ -111,6 +111,10 @@ final class Workspace {
     var error: String?
     var confirmation: Operation?
     var progress: FlashProgress?
+    var package: PackageProgress?
+    var showingSetup = false
+    var setupError: String?
+    private var afterSetup: (() -> Void)?
     var logs: [String] = []
     var buildLogs: [String] = []
     var issues: [BuildIssue] = []
@@ -167,6 +171,7 @@ final class Workspace {
     func start() async {
         do {
             tools = try await engine.run(Tools.self, ["doctor"])
+            if tools?.missing.isEmpty == false { requestSetup() }
             if project == nil, let path = recent.first,
                 let previous = try? Project(URL(filePath: path, directoryHint: .isDirectory))
             {
@@ -232,6 +237,7 @@ final class Workspace {
             }
             job = nil
             progress = nil
+            package = nil
             await refresh()
         }
     }
@@ -239,6 +245,7 @@ final class Workspace {
     private func receive(_ update: Update) {
         switch update {
         case .log(let line): logs.append(line)
+        case .package(let event): package = event
         case .flash(let event):
             if event.phase != progress?.phase || event.phase == "backup" || event.done == event.total {
                 let count = event.total == 0 ? "" : "  \(bytes(event.done)) / \(bytes(event.total))"
@@ -249,9 +256,42 @@ final class Workspace {
         }
     }
 
+    func requestSetup(then action: (() -> Void)? = nil) {
+        guard !busy else { return }
+        afterSetup = action
+        setupError = nil
+        showingSetup = true
+    }
+
+    func deferSetup() {
+        afterSetup = nil
+        showingSetup = false
+    }
+
     func setup() {
-        perform("准备工具链") {
-            self.tools = try await self.engine.run(Tools.self, ["setup"], progress: self.receive)
+        guard !busy else { return }
+        setupError = nil
+        generation += 1
+        job = "准备工具链"
+        started = .now
+        Task {
+            defer { package = nil }
+            do {
+                let ready = try await engine.run(Tools.self, ["setup"], progress: receive)
+                tools = ready
+                guard ready.missing.isEmpty else {
+                    throw EngineError("仍缺少 \(ready.missing.joined(separator: "、"))")
+                }
+                job = nil
+                finished = "工具链已就绪"
+                let next = afterSetup
+                deferSetup()
+                next?()
+                await refresh()
+            } catch {
+                job = nil
+                setupError = error.localizedDescription
+            }
         }
     }
 
@@ -303,6 +343,10 @@ final class Workspace {
     }
 
     func create(_ url: URL, board: String, library: Bool) {
+        guard tools?.missing.isEmpty == true else {
+            requestSetup { [weak self] in self?.create(url, board: board, library: library) }
+            return
+        }
         perform("创建工程") {
             let args = ["new", url.path, "--board", board] + (library ? [] : ["--no-board-library"])
             _ = try await self.engine.run(Acknowledged.self, args, progress: self.receive)
@@ -314,6 +358,10 @@ final class Workspace {
 
     func build(run: Bool = false) {
         guard let project, !run || !buildOnly else { return }
+        guard tools?.missing.isEmpty == true else {
+            requestSetup { [weak self] in self?.build(run: run) }
+            return
+        }
         page = .build
         perform("编译构建") {
             self.buildLogs = []
@@ -324,7 +372,8 @@ final class Workspace {
             let built: BuildResult
             do {
                 built = try await self.engine.run(BuildResult.self, ["build"], in: project.root) { update in
-                    guard case .log(let line) = update else { return }
+                    guard case .log(let line) = update else { self.receive(update); return }
+                    self.package = nil
                     self.buildLogs.append(line)
                     if let issue = BuildIssue(index: self.buildLogs.count, log: line, root: project.root) {
                         self.issues.append(issue)

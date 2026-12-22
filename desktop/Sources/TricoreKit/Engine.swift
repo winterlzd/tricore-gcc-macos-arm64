@@ -25,13 +25,30 @@ struct FlashProgress: Decodable {
     }
 }
 
+struct PackageProgress: Decodable {
+    let stage, detail: String
+    let done, total: Int
+    let bytesPerSecond: Int?
+    var label: String {
+        switch stage {
+        case "checksum": "正在校验 SHA-256"
+        case "extract": "正在解压"
+        default: "正在下载"
+        }
+    }
+    var fraction: Double? { total > 0 ? min(1, Double(done) / Double(total)) : nil }
+}
+
 enum Update: Decodable {
     case log(String)
     case flash(FlashProgress)
+    case package(PackageProgress)
     init(from decoder: Decoder) throws {
         let value = try decoder.singleValueContainer()
         if let line = try? value.decode(String.self) {
             self = .log(line)
+        } else if let event = try? value.decode(PackageProgress.self) {
+            self = .package(event)
         } else {
             self = .flash(try value.decode(FlashProgress.self))
         }

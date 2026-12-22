@@ -104,7 +104,7 @@ struct RootView: View {
                             HStack {
                                 Label("缺少工具  \(tools.missing.joined(separator: "、"))", systemImage: "arrow.down.circle")
                                 Spacer()
-                                Button("下载并准备") { workspace.setup() }.disabled(workspace.busy)
+                                Button("下载并准备") { workspace.requestSetup() }.disabled(workspace.busy)
                             }.panel()
                         }
                         switch workspace.page {
@@ -189,6 +189,9 @@ struct RootView: View {
         .environment(workspace)
         .frame(minWidth: 1020, minHeight: 665)
         .sheet(isPresented: $workspace.creating) { NewProject().environment(workspace) }
+        .sheet(isPresented: $workspace.showingSetup) {
+            ToolchainSetup().environment(workspace).interactiveDismissDisabled()
+        }
         .alert("操作失败", isPresented: Binding(get: { workspace.error != nil }, set: { if !$0 { workspace.error = nil } }))
         {
             Button("好", role: .cancel) {}
@@ -231,11 +234,74 @@ private struct SidebarItem: View {
     }
 }
 
+struct ToolchainSetup: View {
+    @Environment(Workspace.self) private var model
+
+    var body: some View {
+        let missing = model.tools?.missing ?? []
+        let cmakeOnly = missing == ["cmake"]
+        VStack(alignment: .leading, spacing: 18) {
+            HStack(spacing: 14) {
+                Image(systemName: "arrow.down.circle.fill").font(.system(size: 38)).foregroundStyle(.blue)
+                VStack(alignment: .leading, spacing: 4) {
+                    Text(cmakeOnly ? "下载 CMake" : "下载 TriCore GCC 工具链").font(.title2.bold())
+                    Text("TricoreKit  ·  Apple Silicon").foregroundStyle(.secondary)
+                }
+            }
+            if !cmakeOnly {
+                Text("AURIX SDK 包含 TriCore GCC 13.4.1、iLLD、OpenOCD、GDB 和 USB 工具，下载约 206 MiB。")
+            }
+            if missing.contains("cmake") { Text("还需下载 CMake 4.1.2，用于配置和构建工程。") }
+            Label("无需安装 aurix CLI。两者共用已校验的下载缓存。", systemImage: "folder")
+                .font(.callout).foregroundStyle(.secondary).help("~/Library/Caches/aurix/")
+            if model.busy {
+                if let item = model.package {
+                    HStack {
+                        Text(item.label).fontWeight(.medium)
+                        Text(item.detail).lineLimit(1).truncationMode(.middle).foregroundStyle(.secondary)
+                    }
+                    if let fraction = item.fraction, item.stage == "download" {
+                        ProgressView(value: fraction)
+                    } else {
+                        ProgressView().progressViewStyle(.linear)
+                    }
+                    HStack {
+                        if let fraction = item.fraction { Text(fraction, format: .percent.precision(.fractionLength(0))) }
+                        Text(bytes(item.done) + (item.total > 0 ? " / \(bytes(item.total))" : ""))
+                        Spacer()
+                        if item.stage == "download", let rate = item.bytesPerSecond, rate > 0 {
+                            Text("\(bytes(rate))/s")
+                        }
+                    }.monospacedDigit().font(.callout).foregroundStyle(.secondary)
+                } else {
+                    ProgressView("正在检查共享缓存…").progressViewStyle(.linear)
+                }
+            } else {
+                if let error = model.setupError {
+                    Text(error).foregroundStyle(.red).lineLimit(5).textSelection(.enabled)
+                }
+                HStack {
+                    Spacer()
+                    Button("稍后", action: model.deferSetup).glassAction().keyboardShortcut(.cancelAction)
+                    Button(model.setupError == nil ? "下载并准备" : "重试", action: model.setup)
+                        .primaryAction().keyboardShortcut(.defaultAction)
+                }
+            }
+        }.padding(26).frame(width: 478).fixedSize(horizontal: false, vertical: true)
+    }
+}
+
 struct Footer: View {
     @Environment(Workspace.self) private var model
     var body: some View {
         HStack(spacing: 10) {
-            if let job = model.job {
+            if let item = model.package {
+                Text(item.label)
+                Text(item.detail).lineLimit(1).truncationMode(.middle)
+                Spacer()
+                ProgressView(value: item.fraction).progressViewStyle(.linear).frame(width: 130)
+                Text(bytes(item.done) + (item.total > 0 ? " / \(bytes(item.total))" : "")).monospacedDigit()
+            } else if let job = model.job {
                 ProgressView().controlSize(.small)
                 Text(model.progress?.label ?? job).fontWeight(.medium)
                 if let progress = model.progress, progress.total > 0 {

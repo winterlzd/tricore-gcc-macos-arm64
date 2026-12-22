@@ -1,4 +1,5 @@
 import hashlib
+import io
 import json
 import os
 import shutil
@@ -10,6 +11,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 from aurix import core, packages
+from aurix.terminal import Terminal
 
 
 class InstallationTests(unittest.TestCase):
@@ -38,7 +40,8 @@ class InstallationTests(unittest.TestCase):
         profile = self.home / ".zshrc"
         profile.write_bytes(b"export KEEP=1")
         for _ in range(2):
-            self.run_cli(core.ROOT / "install.sh")
+            result = self.run_cli(core.ROOT / "install.sh")
+            self.assertIn("Installing aurix  [####################] 100%", result.stderr)
         self.assertEqual(profile.read_text().count("# >>> aurix CLI >>>"), 1)
         self.assertFalse(self.cache.exists())
         self.assertFalse((self.app / "tools").exists())
@@ -105,6 +108,24 @@ class InstallationTests(unittest.TestCase):
         self.assertFalse((self.home / ".bashrc").exists())
         self.assertEqual(profile.read_text(), "# original\n")
 
+    def test_package_progress(self):
+        headers = self.home / "headers"
+        redirect = b"HTTP/2 302\r\nContent-Length: 42\r\n\r\n"
+        headers.write_bytes(redirect + b"HTTP/2 200\r\ncontent-length: 1024\r\n\r\n")
+        self.assertEqual(packages.content_length(headers), 1024)
+        headers.write_bytes(redirect + b"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n")
+        self.assertEqual(packages.content_length(headers), 0)
+        stream = io.StringIO()
+        render = Terminal("tui", stream)
+        for name in ("sdk.tar.gz", "cmake.tar.gz", "driver.c"):
+            for count in (0, 512, 1024):
+                render(dict(phase="package", detail=name, stage="download", done=count,
+                            total=1024 if count else 0, bytes_per_second=count))
+            render(dict(phase="package", detail=name, stage="checksum", done=1024, total=1024))
+        self.assertEqual(stream.getvalue().count("50% [##########----------]"), 3)
+        self.assertEqual(stream.getvalue().count("100% [####################]"), 3)
+        self.assertNotIn("PFlash", stream.getvalue())
+
     def test_cache_reuse_and_repair(self):
         sdk = self.cache / "sdk"
         archive = self.home / "sdk.tar.gz"
@@ -115,15 +136,11 @@ class InstallationTests(unittest.TestCase):
         digest = hashlib.sha256(source.read_bytes()).hexdigest()
         library = ("repo", "commit", "", {"header.h": digest})
         calls = []
-        run = subprocess.run
 
-        def fake_curl(args, **kwargs):
-            if args[0] != "curl":
-                return run(args, **kwargs)
-            calls.append(args[-1])
-            shutil.copyfile(
-                archive if args[-1] == packages.SDK_URL else source, args[-2]
-            )
+        def fake_transfer(url, target, report):
+            calls.append(url)
+            shutil.copyfile(archive if url == packages.SDK_URL else source, target)
+            report(1, target.stat().st_size)
 
         with (
             patch.multiple(
@@ -135,10 +152,16 @@ class InstallationTests(unittest.TestCase):
                 LIBRARIES={"longqiu": library},
                 cmake=lambda: Path("cmake"),
             ),
-            patch.object(subprocess, "run", fake_curl),
+            patch.object(packages, "transfer", fake_transfer),
         ):
             project = self.home / "one"
-            core.new(project, "longqiu-tc264")
+            updates = []
+            core.new(project, "longqiu-tc264", progress=updates.append)
+            self.assertEqual([u["stage"] for u in updates],
+                             ["download", "download", "download", "checksum", "extract",
+                              "download", "download", "download", "checksum"])
+            self.assertEqual(updates[1]["done"], 1)
+            self.assertEqual(updates[2]["done"], archive.stat().st_size)
             self.assertEqual(
                 json.loads((project / "aurix.json").read_text())["library"], "longqiu"
             )
