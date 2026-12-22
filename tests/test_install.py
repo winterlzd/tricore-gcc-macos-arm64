@@ -112,9 +112,9 @@ class InstallationTests(unittest.TestCase):
         headers = self.home / "headers"
         redirect = b"HTTP/2 302\r\nContent-Length: 42\r\n\r\n"
         headers.write_bytes(redirect + b"HTTP/2 200\r\ncontent-length: 1024\r\n\r\n")
-        self.assertEqual(packages.content_length(headers), 1024)
+        self.assertEqual(packages.response_info(headers), (200, 1024))
         headers.write_bytes(redirect + b"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n")
-        self.assertEqual(packages.content_length(headers), 0)
+        self.assertEqual(packages.response_info(headers), (200, 0))
         stream = io.StringIO()
         render = Terminal("tui", stream)
         for name in ("sdk.tar.gz", "cmake.tar.gz", "driver.c"):
@@ -125,6 +125,53 @@ class InstallationTests(unittest.TestCase):
         self.assertEqual(stream.getvalue().count("50% [##########----------]"), 3)
         self.assertEqual(stream.getvalue().count("100% [####################]"), 3)
         self.assertNotIn("PFlash", stream.getvalue())
+
+    def test_release_download_retries_cached_404(self):
+        curl = self.home / "curl"
+        curl.write_text(r'''#!/bin/bash
+while [[ $# -gt 1 ]]; do
+    case "$1" in
+        -D) headers=$2 ;;
+        -o) target=$2 ;;
+    esac
+    shift
+done
+echo "$1" >> "$0.log"
+if [[ $1 == *'?download=1' ]]; then
+    printf 'HTTP/2 200\r\n\r\n' > "$headers"
+    printf sdk > "$target"
+else
+    printf 'HTTP/2 404\r\nContent-Length: 9\r\n\r\n' > "$headers"
+fi
+''')
+        curl.chmod(0o755)
+        target = self.home / "download.tar.gz"
+        digest = hashlib.sha256(b"sdk").hexdigest()
+        updates = []
+        with patch.dict(os.environ, PATH=str(self.home)):
+            packages.download(packages.SDK_URL, target, digest, updates.append)
+        self.assertEqual(
+            (self.home / "curl.log").read_text().splitlines(),
+            [packages.SDK_URL, packages.SDK_URL + "?download=1"],
+        )
+        self.assertEqual(updates[-1]["stage"], "checksum")
+        self.assertEqual(updates[-1]["detail"], "aurix-sdk-macos-arm64.tar.gz")
+
+    def test_download_failure_reports_cause(self):
+        target = self.home / "download.tar.gz"
+        for result, message, attempts in [
+            ((0, 404), "HTTP 404", 2),
+            ((22, 403), "HTTP 403", 1),
+            ((6, 0), "curl exit 6", 1),
+            ((0, 200), "no file", 1),
+        ]:
+            with (
+                self.subTest(result=result),
+                patch.object(packages, "_curl", return_value=result) as curl,
+            ):
+                with self.assertRaisesRegex(RuntimeError, message):
+                    packages.download(packages.SDK_URL, target, "", lambda event: None)
+                self.assertEqual(curl.call_count, attempts)
 
     def test_cache_reuse_and_repair(self):
         sdk = self.cache / "sdk"

@@ -107,36 +107,55 @@ def cmake():
     return CMAKE / CMAKE_BIN
 
 
-def content_length(headers):
+def response_info(headers):
     # curl records every redirect and retry. Only the final successful response
     # describes the file on disk. Never forward cookies or signed URLs to clients.
-    response = headers.read_bytes().split(b"HTTP/")[-1]
-    if not re.match(rb"\S+ 2\d\d\b", response):
-        return 0
+    response = re.split(rb"(?m)^HTTP/", headers.read_bytes())[-1]
+    match = re.match(rb"\S+ (\d{3})\b", response)
+    status = int(match[1]) if match else 0
+    if not 200 <= status < 300:
+        return status, 0
     length = re.search(rb"(?im)^content-length:[ \t]*(\d+)\s*$", response)
-    return int(length[1]) if length else 0
+    return status, int(length[1]) if length else 0
 
 
-def transfer(url, target, report):
+def _curl(url, target, report):
     with tempfile.NamedTemporaryFile(dir=target.parent) as temp:
         headers = Path(temp.name)
-        args = ["curl", "-q", "-fsSL", "--proto", "=https", "--retry", "2",
+        args = ["curl", "-q", "-fsL", "--proto", "=https", "--retry", "2",
                 "--connect-timeout", "20", "-D", headers, "-o", target, url]
         with subprocess.Popen(args) as process:
             try:
                 while True:
                     try:
                         code = process.wait(timeout=0.15)
+                        break
                     except subprocess.TimeoutExpired:
-                        if target.exists():
-                            report(target.stat().st_size, content_length(headers))
-                        continue
-                    if code:
-                        raise subprocess.CalledProcessError(code, args)
-                    break
+                        try:
+                            size = target.stat().st_size
+                        except FileNotFoundError:
+                            continue
+                        _, total = response_info(headers)
+                        report(size, total)
             finally:
                 if process.poll() is None:
                     process.terminate()
+        status, _ = response_info(headers)
+        return code, status
+
+
+def transfer(url, target, report):
+    # macOS curl with --retry can exit 0 on HTTP errors without writing a file.
+    code, status = _curl(url, target, report)
+    if status == 404 and url in (SDK_URL, CMAKE_URL):
+        # A GitHub release URL can retain a cached 404 from before publication.
+        code, status = _curl(url + "?download=1", target, report)
+    if status >= 400:
+        raise RuntimeError(f"Download failed (HTTP {status}): {url}")
+    if code:
+        raise RuntimeError(f"Download failed (curl exit {code}): {url}")
+    if not target.is_file():
+        raise RuntimeError(f"Download produced no file: {url}")
 
 
 def download(url, target, expected, progress):
