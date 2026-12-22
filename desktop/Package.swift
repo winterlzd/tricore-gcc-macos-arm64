@@ -3,9 +3,10 @@ import PackageDescription
 
 let package = Package(
     name: "TricoreKit",
+    defaultLocalization: "en",
     platforms: [.macOS("26.0")],
     targets: [
-        .executableTarget(name: "TricoreKit"),
+        .executableTarget(name: "TricoreKit", resources: [.process("Resources")]),
         .testTarget(name: "TricoreKitTests", dependencies: ["TricoreKit"]),
     ]
 )

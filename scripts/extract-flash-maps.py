@@ -19,6 +19,7 @@ families = {
     "TC387": "TC38x",
     "TC397": "TC39xB",
 }
+verified_boards = {"TC387": "Longqiu TC387QP"}
 
 
 def fetch(url):
@@ -84,7 +85,7 @@ for model, family in families.items():
         name=model,
         family=family,
         reference_only=True,
-        verified=False,
+        verified=verified_boards.get(model, False),
         source=source,
         pflash=extract(src),
     )

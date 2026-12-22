@@ -1,8 +1,13 @@
 from pathlib import Path
 
-from .core import BOARDS, DEVICES, MAPS, adapters, load
+from .core import BOARDS, DEBUG_DEVICES, DEVICES, MAPS, adapters, load
 from .debug import Target, debug
 from .flash import capacity, reference_image, transaction
+
+
+def check_support(name):
+    if name is not None and name not in DEBUG_DEVICES:
+        raise ValueError(f"No hardware driver for {name}")
 
 
 def prepare(op, args, root):
@@ -12,14 +17,10 @@ def prepare(op, args, root):
     project_device = board.get("device")
     args["adapter"] = args.get("adapter") or board.get("adapter", "miniwiggler-v3")
     args["device"] = args.get("device") or project_device
-    # Reject unsupported projects before starting any daemon, even with an
-    # explicit TC264 override or a previous-generation daemon still running.
     if op not in ("status", "flash-map") and not offline(op, args):
-        for name in (project_device, args["device"]):
-            if name and name not in DEVICES:
-                raise ValueError(
-                    f"{name} supports offline builds and image inspection only"
-                )
+        if project_device and project_device != args["device"]:
+            raise ValueError(f"Target mismatch: project requires {project_device}")
+        check_support(args["device"])
     for key, default in [
         ("elf", "build/firmware.elf"),
         ("file", "build/firmware.elf"),
@@ -51,17 +52,23 @@ class Session:
             if device.get("reference_only"):
                 return reference_image(device, args)
             return transaction(None, device, op, args)
-        if args.get("device") and args["device"] not in DEVICES:
-            raise ValueError("No hardware driver for this target")
+        check_support(args.get("device"))
+        if self.target and self.target.proc.poll() is not None:
+            self.close()
+        if (
+            op in ("flash", "verify", "backup", "erase", "capacity")
+            and self.target
+            and self.target.device["name"] not in DEVICES
+            and not args.get("device")
+        ):
+            raise ValueError("Specify --device for PFlash operations on family profiles")
         if op in ("flash", "verify") and not Path(args["file"]).is_file():
             raise ValueError("Missing firmware: " + args["file"])
         if op in ("flash", "verify", "erase"):
             # Reject invalid images and sector selections before USB attach/reset.
-            transaction(None, DEVICES[args["device"] or "TC264DA"], op, args)
-        if self.target and self.target.proc.poll() is not None:
-            self.close()
+            transaction(None, DEBUG_DEVICES[args["device"] or "TC264DA"], op, args)
         if not self.target:
-            self.target = Target(args["adapter"])
+            self.target = Target(args["adapter"], args["device"])
         t = self.target
         if t.adapter != args["adapter"]:
             raise ValueError("Adapter profile changed. Restart aurix daemon.")

@@ -7,6 +7,7 @@ enum Page: String, CaseIterable, Identifiable {
     case build = "编译构建"
     case flash = "固件烧录"
     case debug = "调试"
+    case settings = "设置"
     var id: Self { self }
     var icon: String {
         switch self {
@@ -15,11 +16,12 @@ enum Page: String, CaseIterable, Identifiable {
         case .build: "hammer"
         case .flash: "bolt"
         case .debug: "ladybug"
+        case .settings: "gearshape"
         }
     }
 }
 
-enum Operation: String, Identifiable {
+enum Operation: String, CaseIterable, Identifiable {
     case attach = "连接芯片"
     case disconnect = "停止调试服务"
     case capacity = "检查扇区"
@@ -36,8 +38,8 @@ enum Operation: String, Identifiable {
         case .disconnect: "将关闭共享的 OpenOCD 和 GDB 会话，其他客户端也会断开。"
         case .attach: "首次连接将硬件复位，可能启动原有程序。请确认外设处于安全状态。"
         case .reset, .resetHalt: "将复位目标芯片。请确认允许改变当前运行状态。"
-        case .program, .cycle: "首次连接会复位，烧录将暂停双核、备份涉及的扇区并覆盖原程序。请断开外部 GDB 并确保供电稳定。"
-        default: "首次连接会复位。此操作将暂停双核并保持暂停，请先断开外部 GDB。"
+        case .program, .cycle: "首次连接会复位，烧录将暂停应用核、备份涉及的扇区并覆盖原程序。请断开外部 GDB 并确保供电稳定。"
+        default: "首次连接会复位。此操作将暂停应用核并保持暂停，请先断开外部 GDB。"
         }
     }
 }
@@ -86,10 +88,17 @@ struct BuildIssue: Identifiable {
 @Observable @MainActor
 final class Workspace {
     let engine: Engine
+    let preferences: Preferences
+    var t: Localizer { preferences.text }
+    var cache: PackageCache?
+    var cacheError: String?
+    var scanningCache = false
     var page: Page = .home
     var creating = false
     var project: Project?
-    var recent = UserDefaults.standard.stringArray(forKey: "recentProjects") ?? []
+    private static let recentLimit = 10
+    private let defaults: UserDefaults
+    var recent: [String]
     var tools: Tools?
     var monitor: Monitor?
     var updated: Date?
@@ -107,7 +116,14 @@ final class Workspace {
     var latestBackup: URL?
     var job: String?
     var started = Date.now
-    var finished: String?
+    private var lastJob: String?
+    private var duration: String?
+    var failed: Bool { lastJob != nil && duration == nil }
+    var finished: String {
+        guard let lastJob else { return t("就绪") }
+        guard let duration else { return t("%@失败", t(lastJob)) }
+        return t("%@完成 · %@ s", t(lastJob), duration)
+    }
     var error: String?
     var confirmation: Operation?
     var progress: FlashProgress?
@@ -120,6 +136,7 @@ final class Workspace {
     var issues: [BuildIssue] = []
     var buildPercent: Int?
     var buildStatus: String?
+    var buildTime: String?
     var debugELF: URL?
     var registers: [String: String] = [:]
     var changedRegisters: Set<String> = []
@@ -127,11 +144,21 @@ final class Workspace {
     private var polling = false
     private var generation = 0
 
-    init(engine: Engine = Engine()) { self.engine = engine }
+    init(engine: Engine = Engine(), defaults: UserDefaults = .standard) {
+        self.engine = engine
+        self.defaults = defaults
+        preferences = Preferences(defaults: defaults)
+        let saved = defaults.stringArray(forKey: "recentProjects") ?? []
+        recent = Array(saved.prefix(Self.recentLimit))
+        if saved.count > Self.recentLimit { defaults.set(recent, forKey: "recentProjects") }
+    }
 
     var busy: Bool { job != nil }
     var board: Tools.Board? { project?.config.flatMap { tools?.boards[$0.board] } }
-    var buildOnly: Bool { project?.config != nil && board?.buildOnly != false }
+    var supportsDebug: Bool { tools?.devices.contains(device) == true }
+    var supportsFlash: Bool { tools?.flashDevices.contains(device) == true }
+    var experimental: Bool { tools?.experimentalDevices.contains(device) == true }
+    var referenceLayout: Bool { monitor?.device == device && monitor?.referenceOnly == true }
     var isBin: Bool { firmware?.pathExtension.lowercased() == "bin" }
     var imageReady: Bool { firmware != nil && (!isBin || !address.isEmpty) }
     private var firmwareDate: Date? {
@@ -139,19 +166,24 @@ final class Workspace {
         return (try? FileManager.default.attributesOfItem(atPath: firmware.path))?[.modificationDate] as? Date
     }
     var target: Monitor.Target? { monitor?.daemon.target }
-    var attached: Bool { !buildOnly && target?.device == device && target?.adapter == adapter }
+    var attached: Bool { supportsDebug && target?.device == device && target?.adapter == adapter }
     var running: Bool { monitor?.daemon.running == true }
+    var blocker: Monitor.Blocker? {
+        guard supportsDebug, monitor?.device == device else { return nil }
+        return monitor?.daemon.blocker
+    }
     var canConnect: Bool {
-        !buildOnly && monitor?.probes.count == 1 && monitor?.daemon.busy != true
-            && (!running || monitor?.daemon.protocol == 2)
+        supportsDebug && monitor?.probes.count == 1 && monitor?.daemon.busy != true && blocker == nil
+            && (!running || monitor?.daemon.protocol == 3)
             && (monitor?.daemon.attached != true || attached)
     }
     var connection: String {
-        if buildOnly { return "离线开发" }
+        if tools != nil && !supportsDebug { return "离线开发" }
+        if blocker != nil { return monitor?.daemon.busy == true ? "设备忙" : "端口占用" }
         if monitorError != nil { return "状态读取失败" }
         guard let monitor else { return "正在检测" }
         if monitor.daemon.busy == true { return "设备忙" }
-        if running && monitor.daemon.protocol != 2 { return "请重启调试服务" }
+        if running && monitor.daemon.protocol != 3 { return "请重启调试服务" }
         if monitor.probes.count > 1 { return "请仅接入一个探头" }
         if monitor.probes.isEmpty { return "未检测到探头" }
         if monitor.daemon.attached == true && !attached { return "请断开原会话" }
@@ -172,7 +204,7 @@ final class Workspace {
         do {
             tools = try await engine.run(Tools.self, ["doctor"])
             if tools?.missing.isEmpty == false { requestSetup() }
-            if project == nil, let path = recent.first,
+            if preferences.reopenProject, project == nil, let path = recent.first,
                 let previous = try? Project(URL(filePath: path, directoryHint: .isDirectory))
             {
                 try load(previous)
@@ -181,7 +213,7 @@ final class Workspace {
         } catch { self.error = error.localizedDescription }
         while !Task.isCancelled {
             await refresh()
-            do { try await Task.sleep(for: .seconds(2)) } catch { return }
+            do { try await Task.sleep(for: .seconds(preferences.refreshSeconds)) } catch { return }
         }
     }
 
@@ -224,17 +256,18 @@ final class Workspace {
         job = title
         started = .now
         progress = nil
-        finished = nil
+        lastJob = nil
+        duration = nil
         logs = []
         Task {
             do {
                 try await body()
-                finished = "\(title)完成 · \(String(format: "%.2f", Date.now.timeIntervalSince(started))) s"
+                duration = String(format: "%.2f", Date.now.timeIntervalSince(started))
             } catch {
                 self.error = error.localizedDescription
-                logs.append(error.localizedDescription)
-                finished = "\(title)失败"
+                logs.append(t.diagnostic(error.localizedDescription))
             }
+            lastJob = job
             job = nil
             progress = nil
             package = nil
@@ -249,7 +282,7 @@ final class Workspace {
         case .flash(let event):
             if event.phase != progress?.phase || event.phase == "backup" || event.done == event.total {
                 let count = event.total == 0 ? "" : "  \(bytes(event.done)) / \(bytes(event.total))"
-                logs.append("\(event.label)\(count)  \(event.detail)")
+                logs.append("\(t(event.label))\(count)  \(event.detail)")
             }
             if event.phase == "backup", !event.detail.isEmpty { latestBackup = URL(filePath: event.detail) }
             progress = event
@@ -280,10 +313,11 @@ final class Workspace {
                 let ready = try await engine.run(Tools.self, ["setup"], progress: receive)
                 tools = ready
                 guard ready.missing.isEmpty else {
-                    throw EngineError("仍缺少 \(ready.missing.joined(separator: "、"))")
+                    throw EngineError(t("仍缺少 %@", ready.missing.joined(separator: t.separator)))
                 }
                 job = nil
-                finished = "工具链已就绪"
+                lastJob = "准备工具链"
+                duration = String(format: "%.2f", Date.now.timeIntervalSince(started))
                 let next = afterSetup
                 deferSetup()
                 next?()
@@ -296,7 +330,7 @@ final class Workspace {
     }
 
     func configure(device: String, adapter: String) {
-        guard !busy, !buildOnly else { return }
+        guard !busy, tools?.devices.contains(device) == true, board == nil || board?.device == device else { return }
         self.device = device
         self.adapter = adapter
         clearTarget()
@@ -316,17 +350,18 @@ final class Workspace {
     private func load(_ next: Project) throws {
         let profile = next.config.flatMap { tools?.boards[$0.board] }
         if let config = next.config, profile == nil {
-            throw EngineError("无法识别工程模板 \(config.board)，请检查 aurix.json 和工具链配置。")
+            throw EngineError(t("无法识别工程模板 %@，请检查 aurix.json 和工具链配置。", config.board))
         }
         generation += 1
         project = next
-        recent = [next.root.path] + recent.filter { $0 != next.root.path }.prefix(9)
-        UserDefaults.standard.set(recent, forKey: "recentProjects")
+        recent = [next.root.path] + recent.filter { $0 != next.root.path }.prefix(Self.recentLimit - 1)
+        defaults.set(recent, forKey: "recentProjects")
         monitor = nil
         device = profile?.device ?? "TC264DA"
         adapter = profile?.adapter ?? "miniwiggler-v3"
         clearTarget()
         buildStatus = nil
+        buildTime = nil
         buildLogs = []
         issues = []
         latestBackup = nil
@@ -339,7 +374,7 @@ final class Workspace {
 
     func forget(_ path: String) {
         recent.removeAll { $0 == path }
-        UserDefaults.standard.set(recent, forKey: "recentProjects")
+        defaults.set(recent, forKey: "recentProjects")
     }
 
     func create(_ url: URL, board: String, library: Bool) {
@@ -357,7 +392,7 @@ final class Workspace {
     }
 
     func build(run: Bool = false) {
-        guard let project, !run || !buildOnly else { return }
+        guard let project, !run || supportsFlash else { return }
         guard tools?.missing.isEmpty == true else {
             requestSetup { [weak self] in self?.build(run: run) }
             return
@@ -367,11 +402,14 @@ final class Workspace {
             self.buildLogs = []
             self.issues = []
             self.buildPercent = nil
+            self.buildTime = nil
             self.buildStatus = "正在配置 CMake"
             if self.firmware?.path == project.elf.path { self.plan = nil }
             let built: BuildResult
             do {
-                built = try await self.engine.run(BuildResult.self, ["build"], in: project.root) { update in
+                built = try await self.engine.run(
+                    BuildResult.self, ["build"], in: project.root, buildJobs: self.preferences.buildJobs
+                ) { update in
                     guard case .log(let line) = update else { self.receive(update); return }
                     self.package = nil
                     self.buildLogs.append(line)
@@ -385,10 +423,11 @@ final class Workspace {
                 }
             } catch {
                 self.buildStatus = "编译失败"
-                self.buildLogs.append(error.localizedDescription)
+                self.buildLogs.append(self.t.diagnostic(error.localizedDescription))
                 throw error
             }
-            self.buildStatus = "编译成功 · \(String(format: "%.2f", Date.now.timeIntervalSince(self.started))) s"
+            self.buildStatus = "编译成功"
+            self.buildTime = String(format: "%.2f", Date.now.timeIntervalSince(self.started))
             self.firmware = URL(filePath: built.elf)
             self.debugELF = self.firmware
             self.tools = try await self.engine.run(Tools.self, ["doctor"])
@@ -421,6 +460,23 @@ final class Workspace {
 
     func inspect() { perform("离线预演") { try await self.preview() } }
 
+    func eraseSector(bank: String, index: Int) {
+        guard supportsFlash, canConnect, let monitor, monitor.device == device,
+            let selected = monitor.banks.first(where: { $0.name == bank }),
+            selected.logical.indices.contains(index), bank != monitor.banks.first?.name || index != 0
+        else { return }
+        perform("擦除扇区") {
+            self.occupancy = nil
+            self.plan = nil
+            let args = ["erase", "--bank", bank, "--sector", String(index), "--output", self.output.path]
+            let result = try await self.engine.run(
+                FlashReport.self, args + self.targetArgs, in: self.project?.root, progress: self.receive)
+            if let path = result.backup { self.latestBackup = URL(filePath: path) }
+            guard result.verified == true else { throw EngineError("未确认扇区已擦除。") }
+            self.logs.append(self.t("%@ 已通过空白检查", "\(bank):S\(index)"))
+        }
+    }
+
     private func flash(_ operation: Operation) async throws {
         if operation != .backup && operation != .verify {
             guard plan != nil, previewDate != nil, firmwareDate == previewDate else {
@@ -445,12 +501,16 @@ final class Workspace {
             guard result.verified == true else { throw EngineError("未通过校验，已取消复位。") }
             progress = nil
             _ = try await engine.run(Acknowledged.self, ["reset"] + targetArgs, in: project?.root)
-            logs.append("已复位并运行")
+            logs.append(t("已复位并运行"))
         }
     }
 
     func execute(_ operation: Operation) {
-        guard !buildOnly || operation == .disconnect else { return }
+        switch operation {
+        case .disconnect: break
+        case .attach, .reset, .resetHalt: guard supportsDebug else { return }
+        default: guard supportsFlash else { return }
+        }
         if operation == .cycle {
             build(run: true)
             return
@@ -475,6 +535,21 @@ final class Workspace {
         }
     }
 
+    func preempt(_ owner: Monitor.Blocker) {
+        guard !busy else { return }
+        guard blocker?.id == owner.id else {
+            error = "设备或端口占用已变化，请重新确认。"
+            return
+        }
+        perform("抢占设备") {
+            let args = ["preempt", "--device", self.device, "--owner", owner.id]
+            _ = try await self.engine.run(Acknowledged.self, args)
+            self.clearTarget()
+            self.monitor = nil
+            self.logs.append(self.t("已释放端口 %@ · %@（PID %@）", String(owner.port), owner.name, String(owner.pid)))
+        }
+    }
+
     func debug(_ title: String, _ args: [String]) {
         guard attached else { return }
         perform(title) {
@@ -484,7 +559,7 @@ final class Workspace {
                 let values = try await self.engine.run([String: String].self, command, in: cwd)
                 self.changedRegisters = Set(self.registers.keys.filter { values[$0] != self.registers[$0] })
                 self.registers = values
-                self.debugText = "寄存器快照 · \(values.count) 项"
+                self.debugText = self.t("寄存器快照 · %@ 项", String(values.count))
                 if let elf = self.debugELF, let pc = values["pc"],
                     let location = try? await self.engine.run(SourceLocation.self, ["locate", pc, "--elf", elf.path])
                 {
@@ -492,8 +567,29 @@ final class Workspace {
                 }
             } else {
                 let result = try await self.engine.run(DebugResult.self, command, in: cwd)
-                self.debugText = "\(title)\n\(result.text)"
+                self.debugText = "\(self.t(title))\n\(result.text)"
             }
+        }
+    }
+
+    func scanCache() async {
+        guard !scanningCache, !busy else { return }
+        scanningCache = true
+        cacheError = nil
+        defer { scanningCache = false }
+        do {
+            cache = try await engine.run(PackageCache.self, ["cache"])
+        } catch {
+            cache = nil
+            cacheError = error.localizedDescription
+        }
+    }
+
+    func removePackage(_ package: PackageCache.Item) {
+        guard !scanningCache, !running, cache?.packages.contains(package) == true else { return }
+        perform("清理缓存") {
+            self.cache = try await self.engine.run(PackageCache.self, ["cache", "--remove", package.name])
+            self.tools = try await self.engine.run(Tools.self, ["doctor"])
         }
     }
 }

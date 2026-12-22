@@ -9,19 +9,43 @@ extension View {
     }
 
     func primaryAction() -> some View {
-        buttonStyle(.glassProminent).controlSize(.large)
+        buttonStyle(ActionStyle(prominent: true)).controlSize(.large)
     }
 
     func glassAction() -> some View {
-        buttonStyle(.glass).controlSize(.large)
+        buttonStyle(ActionStyle()).controlSize(.large)
     }
 
     func contentControls() -> some View {
-        buttonStyle(.glass).buttonBorderShape(.capsule)
+        buttonStyle(ActionStyle()).buttonBorderShape(.capsule)
     }
+}
 
-    func glassBar() -> some View {
-        GlassEffectContainer(spacing: 6) { self }
+/// Keep the label outside the glass layer so it always uses the selected appearance.
+private struct ActionStyle: ButtonStyle {
+    @Environment(\.isEnabled) private var enabled
+    @Environment(\.controlSize) private var size
+    @Environment(\.colorScheme) private var scheme
+    var prominent = false
+
+    func makeBody(configuration: Configuration) -> some View {
+        let large = size == .large
+        let ink: Color = configuration.role == .destructive ? .red : (scheme == .dark ? .white : .black)
+        let fill = prominent ? Color(red: 0.03, green: 0.36, blue: 0.8) : ink.opacity(0.07)
+        configuration.label
+            .font(.system(size: 13, weight: prominent ? .semibold : .medium))
+            .foregroundStyle(prominent ? .white : ink)
+            .lineLimit(1).fixedSize()
+            .padding(.horizontal, large ? 16 : 12).padding(.vertical, large ? 9 : 6)
+            .background {
+                if prominent {
+                    Capsule().fill(fill)
+                } else {
+                    Capsule().fill(fill).glassEffect(.regular.interactive(), in: .capsule)
+                }
+            }
+            .contentShape(.capsule)
+            .opacity(enabled ? (configuration.isPressed ? 0.72 : 1) : 0.5)
     }
 }
 
@@ -45,8 +69,44 @@ struct Heading: View {
     var body: some View {
         HStack(spacing: 8) {
             Image(systemName: icon).foregroundStyle(.tint)
-            Text(title).fontWeight(.semibold)
+            Text(title).fontWeight(.semibold).lineLimit(1).truncationMode(.middle).help(title)
         }.font(.system(size: 15))
+    }
+}
+
+struct ConnectionStatus: View {
+    @Environment(Workspace.self) private var model
+    @ViewState private var confirmation: Monitor.Blocker?
+    var color: Color? = nil
+
+    var body: some View {
+        ViewThatFits(in: .horizontal) {
+            HStack(spacing: 8) { controls }.fixedSize()
+            VStack(alignment: .leading, spacing: 6) { controls }
+        }
+        .alert(item: $confirmation) { owner in
+            let action = model.t("将终止 %@。若程序未退出，将强制结束。", detail(owner))
+            let warning = model.t("调试连接可能断开，未保存的数据可能丢失。请确认没有正在进行的烧录或擦除，中断写入可能损坏固件。")
+            return Alert(
+                title: Text(model.t("抢占设备？")),
+                message: Text(action + "\n\n" + warning),
+                primaryButton: .destructive(Text(model.t("抢占"))) { model.preempt(owner) },
+                secondaryButton: .cancel(Text(model.t("取消"))))
+        }
+    }
+
+    private func detail(_ owner: Monitor.Blocker) -> String {
+        model.t("%@（PID %@） · 端口 %@", owner.name, String(owner.pid), String(owner.port))
+    }
+
+    @ViewBuilder private var controls: some View {
+        StatusDot(
+            text: model.t(model.connection), color: model.blocker == nil ? (color ?? model.connectionColor) : .orange)
+        if let owner = model.blocker {
+            Button(model.t("抢占")) { confirmation = owner }
+                .buttonStyle(.bordered).controlSize(.small).fixedSize()
+                .disabled(model.busy).help(model.t("终止 %@", detail(owner)))
+        }
     }
 }
 
@@ -56,7 +116,7 @@ struct StatusDot: View {
     var body: some View {
         HStack(spacing: 8) {
             Circle().fill(color).frame(width: 7, height: 7).background(Circle().fill(color.opacity(0.16)).padding(-3))
-            Text(text).lineLimit(1)
+            Text(text).lineLimit(1).minimumScaleFactor(0.85).help(text)
         }.font(.system(size: 12, weight: .medium))
     }
 }
@@ -69,7 +129,7 @@ struct Metric: View {
     }
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
-            Text(title).font(.caption).foregroundStyle(.secondary)
+            Text(title).font(.caption).foregroundStyle(.secondary).lineLimit(1).minimumScaleFactor(0.85)
             Text(value).font(.system(size: 20, weight: .semibold, design: .rounded))
                 .monospacedDigit().lineLimit(1).minimumScaleFactor(0.7).textSelection(.enabled)
         }.frame(maxWidth: .infinity, alignment: .leading)

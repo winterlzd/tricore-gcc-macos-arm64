@@ -28,7 +28,7 @@ TOOLS = {
     "register_read": ("regs", "Show CPU0 registers", ""),
     "variable_read": ("variable", "Read global symbol bytes", "symbol elf?"),
     "trap_analyze": ("trap", "Read CPU0 fault status and address", ""),
-    "reset_reason": ("reset-reason", "Decode SCU_RSTSTAT flags", ""),
+    "reset_reason": ("reset-reason", "Decode SCU or SMM reset status flags", ""),
 }
 VERSIONS = ("2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05")
 

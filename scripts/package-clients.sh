@@ -3,7 +3,7 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 export COPYFILE_DISABLE=1
 out="$PWD/dist/release"
-version=${1:?Usage: package-clients.sh v1.1.0}
+version=${1:?Usage: package-clients.sh v1.2.0}
 [[ $version =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]
 [[ $(/usr/libexec/PlistBuddy -c 'Print CFBundleShortVersionString' desktop/Resources/Info.plist) == "${version#v}" ]]
 digest=$(shasum -a 256 "$out/aurix-sdk-macos-arm64.tar.gz" | awk '{print $1}')

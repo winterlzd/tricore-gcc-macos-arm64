@@ -17,68 +17,69 @@ struct Dashboard: View {
                 }
                 VStack(alignment: .leading, spacing: 10) {
                     HStack(spacing: 12) {
-                        Text(model.attached ? "已连接芯片" : "目标配置").foregroundStyle(.white.opacity(0.8))
-                        StatusDot(text: model.connection, color: model.attached ? .mint : .cyan)
-                    }.font(.system(size: 12, weight: .medium))
-                    Text(model.device).font(.system(size: 36, weight: .semibold, design: .rounded))
+                        Text(model.attached ? model.t("已连接芯片") : model.t("目标配置")).foregroundStyle(.white.opacity(0.8))
+                        ConnectionStatus(color: model.attached ? .mint : .cyan)
+                    }.font(.system(size: 12, weight: .medium)).foregroundStyle(.white)
+                    Text(model.device).font(.system(size: 36, weight: .semibold, design: .rounded)).foregroundStyle(
+                        .white)
                     Text(targetLine).font(.system(size: 13, design: .monospaced)).foregroundStyle(.white.opacity(0.84))
                     HStack(spacing: 10) {
-                        if model.buildOnly {
-                            Button("编译构建", systemImage: "hammer") { model.build() }.primaryAction()
-                            Button("固件分析", systemImage: "doc.text.magnifyingglass") { model.page = .flash }
-                                .glassAction()
-                        } else {
-                            ConnectionButtons()
-                            Button("目标设置", systemImage: "slider.horizontal.3") { settings = true }
-                                .glassAction().popover(isPresented: $settings) { TargetSettings() }
-                        }
+                        ConnectionButtons().environment(\.colorScheme, .dark)
+                        Button(model.t("目标设置"), systemImage: "slider.horizontal.3") { settings = true }
+                            .glassAction().environment(\.colorScheme, .dark)
+                            .popover(isPresented: $settings) { TargetSettings() }
                     }.padding(.top, 7).disabled(model.busy)
-                }.padding(.horizontal, 26).foregroundStyle(.white).environment(\.colorScheme, .dark)
+                }.padding(.horizontal, 26)
             }.frame(height: 198).clipShape(.rect(cornerRadius: 22))
             HStack(alignment: .top, spacing: 16) {
                 VStack(alignment: .leading, spacing: 17) {
                     HStack {
-                        Heading("程序存储器", "memorychip")
+                        Heading(model.t("程序存储器"), "memorychip")
                         Spacer()
-                        if model.buildOnly {
-                            Text("系列参考布局").foregroundStyle(.secondary)
+                        if !model.supportsFlash {
+                            Text(model.t("系列参考布局")).foregroundStyle(.secondary)
                         } else {
-                            Button("检查扇区…") { model.confirmation = .capacity }
+                            Button(model.t("检查扇区…")) { model.confirmation = .capacity }
                                 .disabled(!model.canConnect || model.busy)
-                                .help("硬件空白检查会暂停双核")
+                                .help(model.t("硬件空白检查会暂停应用核"))
                         }
                     }
                     HStack {
-                        Metric("PFlash 总容量", model.monitor.map { bytes($0.capacity) } ?? "—")
-                        Metric("固件有效数据", model.plan.map { bytes($0.imageBytes) } ?? "—")
-                        if model.buildOnly {
-                            Metric("涉及扇区", model.plan.map { String($0.touched.count) } ?? "—")
+                        Metric(
+                            model.referenceLayout ? model.t("参考 PFlash 容量") : model.t("PFlash 总容量"),
+                            model.monitor.map { bytes($0.capacity) } ?? "—")
+                        Metric(model.t("固件有效数据"), model.plan.map { bytes($0.imageBytes) } ?? "—")
+                        if !model.supportsFlash {
+                            Metric(model.t("涉及扇区"), model.plan.map { String($0.touched.count) } ?? "—")
                         } else {
-                            Metric("非空扇区容量", model.occupancy.map { bytes($0.bytes) } ?? "未检查")
+                            Metric(model.t("非空扇区容量"), model.occupancy.map { bytes($0.bytes) } ?? model.t("未检查"))
                         }
                     }
                     SectorBars()
                     HStack {
-                        StatusDot(text: "固件涉及", color: .blue)
-                        if !model.buildOnly { StatusDot(text: "非空扇区", color: .teal) }
+                        StatusDot(text: model.t("固件涉及"), color: .blue)
+                        if model.supportsFlash { StatusDot(text: model.t("非空扇区"), color: .teal) }
                         Spacer()
                         if model.occupancy != nil, let date = model.measured {
-                            Text("检查于 \(date, format: .dateTime.hour().minute().second())").font(.caption)
+                            Text(
+                                model.t(
+                                    "检查于 %@", date.formatted(.dateTime.locale(model.t.locale).hour().minute().second()))
+                            ).font(.caption)
                                 .foregroundStyle(.secondary)
-                        } else if !model.buildOnly {
-                            Text("灰色表示未检查").font(.caption).foregroundStyle(.secondary)
+                        } else if model.supportsFlash {
+                            Text(model.t("灰色表示未检查")).font(.caption).foregroundStyle(.secondary)
                         }
                     }
                 }.panel()
                 VStack(alignment: .leading, spacing: 20) {
-                    if model.buildOnly, let board = model.board {
-                        Heading("构建目标", "cpu")
-                        Metric("编译器参数", board.compiler)
-                        Metric("开发环境", board.driver)
-                        Text("此型号支持离线开发。请按照具体料号核对容量和启动配置。")
+                    if model.experimental, !model.attached, let board = model.board {
+                        Heading(model.t("构建目标"), "cpu")
+                        Metric(model.t("编译器参数"), board.compiler)
+                        Metric(model.t("开发环境"), model.t(board.driver))
+                        Text(model.t("在线调试和烧录尚未实板验证。请按具体料号核对容量和启动配置。"))
                             .foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
                     } else {
-                        Heading("处理器", "cpu")
+                        Heading(model.t("处理器"), "cpu")
                         ForEach(Array((model.monitor?.cores ?? []).enumerated()), id: \.offset) { index, core in
                             VStack(alignment: .leading, spacing: 8) {
                                 HStack {
@@ -87,7 +88,7 @@ struct Dashboard: View {
                                     CoreState(index: index)
                                 }
                                 let ram = model.monitor?.ram["dsram\(index)"]?.size
-                                Text("\(core.architecture)   ·   DSPR \(ram.map(bytes) ?? "—")").font(.callout)
+                                Text(core.architecture + (ram.map { "   ·   DSPR \(bytes($0))" } ?? "")).font(.callout)
                                     .foregroundStyle(.secondary)
                             }
                             Divider()
@@ -103,24 +104,27 @@ struct Dashboard: View {
             }
             HStack(spacing: 16) {
                 VStack(alignment: .leading, spacing: 10) {
-                    Heading("当前工程", "folder")
-                    Text(model.project?.name ?? "尚未打开工程").font(.title3.weight(.medium)).lineLimit(1)
+                    Heading(model.t("当前工程"), "folder")
+                    Text(model.project?.name ?? model.t("尚未打开工程")).font(.title3.weight(.medium)).lineLimit(1)
                     HStack {
                         if model.project == nil {
-                            Button("新建工程…", systemImage: "plus") { model.creating = true }
-                            Button("打开工程…") { model.pickProject() }
+                            Button(model.t("新建工程…"), systemImage: "plus") { model.creating = true }
+                            Button(model.t("打开工程…")) { model.pickProject() }
                         } else {
-                            Button("编译", systemImage: "hammer") { model.build() }
-                            Button("查看工程") { model.page = .projects }
+                            Button(model.t("编译"), systemImage: "hammer") { model.build() }
+                            Button(model.t("查看工程")) { model.page = .projects }
                         }
                     }.disabled(model.busy)
                 }.panel()
                 VStack(alignment: .leading, spacing: 10) {
-                    Heading("当前固件", "doc.badge.gearshape")
-                    Text(model.firmware?.lastPathComponent ?? "尚未选择固件").font(.title3.weight(.medium)).lineLimit(1)
+                    Heading(model.t("当前固件"), "doc.badge.gearshape")
+                    Text(model.firmware?.lastPathComponent ?? model.t("尚未选择固件")).font(.title3.weight(.medium)).lineLimit(
+                        1)
                     HStack {
-                        Button("选择固件…") { model.pickFirmware() }.disabled(model.busy)
-                        Button(model.buildOnly ? "固件分析" : "烧录面板", systemImage: "arrow.right") { model.page = .flash }
+                        Button(model.t("选择固件…")) { model.pickFirmware() }.disabled(model.busy)
+                        Button(model.supportsFlash ? model.t("烧录面板") : model.t("固件分析"), systemImage: "arrow.right") {
+                            model.page = .flash
+                        }
                     }
                 }.panel()
             }
@@ -128,7 +132,6 @@ struct Dashboard: View {
     }
 
     private var targetLine: String {
-        if model.buildOnly { return "TriCore GCC  ·  CPU0  ·  ELF / HEX" }
         let speed = model.tools?.profiles[model.adapter]?.khz ?? 0
         let mhz = (Double(speed) / 1000).formatted()
         return "\(model.adapter)  ·  IFX DAP  ·  \(mhz) MHz"
@@ -140,10 +143,10 @@ struct CoreState: View {
     let index: Int
     var body: some View {
         let states = model.target?.states ?? []
-        let state = model.attached && states.indices.contains(index) ? states[index] : "未连接"
+        let state = model.attached && states.indices.contains(index) ? states[index] : model.t("未连接")
         switch state {
-        case "running": StatusDot(text: "运行中", color: .green)
-        case "halted": StatusDot(text: "已暂停", color: .orange)
+        case "running": StatusDot(text: model.t("运行中"), color: .green)
+        case "halted": StatusDot(text: model.t("已暂停"), color: .orange)
         default: StatusDot(text: state, color: .secondary)
         }
     }
@@ -156,27 +159,35 @@ struct TargetSettings: View {
     @ViewState private var adapter = ""
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
-            Heading("目标设置", "slider.horizontal.3")
-            Picker("目标型号", selection: $device) {
+            Heading(model.t("目标设置"), "slider.horizontal.3")
+            Picker(model.t("目标型号"), selection: $device) {
                 ForEach(model.tools?.devices ?? [model.device], id: \.self) { Text($0).tag($0) }
-            }
-            Picker("调试配置", selection: $adapter) {
+            }.disabled(model.board != nil)
+            Picker(model.t("调试配置"), selection: $adapter) {
                 ForEach(model.tools?.profiles.keys.sorted() ?? [model.adapter], id: \.self) { Text($0).tag($0) }
             }
-            Text(model.monitor?.probes.first?.name ?? "USB 未连接").font(.callout).foregroundStyle(.secondary)
+            Text(model.monitor?.probes.first?.name ?? model.t("USB 未连接")).font(.callout).foregroundStyle(.secondary)
             if model.monitor?.daemon.attached == true {
-                Text("更换配置前请先停止调试服务。").foregroundStyle(.orange)
+                Label {
+                    Text(model.t("更换配置前请先停止调试服务。"))
+                } icon: {
+                    Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(.orange)
+                }
             }
             HStack {
                 Spacer()
-                Button("取消") { dismiss() }
-                Button("应用") {
+                Button(model.t("取消")) { dismiss() }
+                Button(model.t("应用")) {
                     model.configure(device: device, adapter: adapter)
                     dismiss()
                 }.keyboardShortcut(.defaultAction).disabled(
                     model.monitor?.daemon.attached == true || device.isEmpty || adapter.isEmpty)
             }
-        }.frame(width: 280).padding(20).onAppear {
+        }
+        .frame(width: 340).padding(20)
+        // Keep the popover's native blur while softening the colors behind it.
+        .background(Color(nsColor: .windowBackgroundColor).opacity(0.55).ignoresSafeArea())
+        .onAppear {
             device = model.device
             adapter = model.adapter
         }
@@ -187,11 +198,11 @@ struct ConnectionButtons: View {
     @Environment(Workspace.self) private var model
     var body: some View {
         if !model.attached {
-            Button("连接芯片", systemImage: "cable.connector") { model.confirmation = .attach }
+            Button(model.t("连接芯片"), systemImage: "cable.connector") { model.confirmation = .attach }
                 .primaryAction().disabled(!model.canConnect)
         }
         if model.running {
-            Button("停止服务", systemImage: "stop.circle") { model.confirmation = .disconnect }
+            Button(model.t("停止服务"), systemImage: "stop.circle") { model.confirmation = .disconnect }
                 .glassAction().disabled(model.monitor?.daemon.busy == true)
         }
     }
@@ -206,7 +217,8 @@ struct SectorBars: View {
                     Text(bank.name).font(.system(size: 12, weight: .semibold, design: .monospaced))
                     Text(bank.base).font(.system(size: 11, design: .monospaced)).foregroundStyle(.secondary)
                     Spacer()
-                    Text("\(bank.logical.count) 扇区  ·  \(bytes(bank.size))").font(.caption).foregroundStyle(.secondary)
+                    Text(model.t("%@ 扇区  ·  %@", String(bank.logical.count), bytes(bank.size))).font(.caption)
+                        .foregroundStyle(.secondary)
                 }
                 GeometryReader { geometry in
                     let gap = min(2, geometry.size.width / CGFloat(bank.logical.count * 3))
@@ -217,6 +229,7 @@ struct SectorBars: View {
                             let occupied = model.occupancy?.banks.first { $0.name == bank.name }?.occupied.contains(
                                 index)
                             let touched = model.plan?.touched.contains(key) == true
+                            let state = occupied.map { $0 ? model.t("非空") : model.t("已擦除") } ?? model.t("未检查")
                             let color: Color =
                                 touched
                                 ? .blue : occupied == true ? .teal : .secondary.opacity(occupied == false ? 0.12 : 0.29)
@@ -226,8 +239,8 @@ struct SectorBars: View {
                                 }
                                 .frame(width: max(1, available * CGFloat(bank.logical[index]) / CGFloat(bank.size)))
                                 .help(
-                                    "\(key)  ·  \(bytes(bank.logical[index]))  ·  \(occupied.map { $0 ? "非空" : "已擦除" } ?? "未检查")\(touched ? "  ·  固件涉及" : "")"
-                                )
+                                    "\(key)  ·  \(bytes(bank.logical[index]))  ·  \(state)"
+                                        + (touched ? "  ·  " + model.t("固件涉及") : ""))
                         }
                     }
                 }.frame(height: 16)

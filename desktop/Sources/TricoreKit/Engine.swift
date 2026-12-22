@@ -13,7 +13,7 @@ struct FlashProgress: Decodable {
     let detail: String
     var label: String {
         switch phase {
-        case "halt": "暂停双核"
+        case "halt": "暂停应用核"
         case "scan": "扫描扇区 · 1/2"
         case "rescan": "复核扇区 · 2/2"
         case "backup": "备份原始数据"
@@ -76,7 +76,7 @@ struct Engine: Sendable {
             } ?? source.appending(path: "bin/aurix")
     }
 
-    private func lines(_ arguments: [String], in directory: URL?) -> AsyncThrowingStream<Data, Error> {
+    private func lines(_ arguments: [String], in directory: URL?, buildJobs: Int) -> AsyncThrowingStream<Data, Error> {
         AsyncThrowingStream { stream in
             DispatchQueue.global(qos: .userInitiated).async {
                 let process = Process()
@@ -88,6 +88,9 @@ struct Engine: Sendable {
                 environment["PATH"] = "/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin"
                 environment["PYTHONDONTWRITEBYTECODE"] = "1"
                 environment["PYTHONNOUSERSITE"] = "1"
+                if arguments.first == "build", buildJobs > 0 {
+                    environment["CMAKE_BUILD_PARALLEL_LEVEL"] = String(buildJobs)
+                }
                 environment.removeValue(forKey: "PYTHONPATH")
                 process.environment = environment
                 process.standardInput = FileHandle.nullDevice
@@ -119,14 +122,14 @@ struct Engine: Sendable {
     @MainActor
     func run<Value: Decodable>(
         _ type: Value.Type, _ arguments: [String], in directory: URL? = nil,
-        progress: (Update) -> Void = { _ in }
+        buildJobs: Int = 0, progress: (Update) -> Void = { _ in }
     ) async throws -> Value {
         let decoder = JSONDecoder()
         decoder.keyDecodingStrategy = .convertFromSnakeCase
         var result: Value?
         var diagnostic: String?
         do {
-            for try await data in lines(arguments, in: directory) {
+            for try await data in lines(arguments, in: directory, buildJobs: buildJobs) {
                 guard data.first == 123 else {
                     let message = String(decoding: data, as: UTF8.self)
                     diagnostic = message
@@ -152,13 +155,14 @@ struct Tools: Decodable {
     struct Board: Decodable {
         let device: String
         let adapter, library, cpu, illd: String?
-        var buildOnly: Bool { adapter == nil }
         var compiler: String { cpu == "tc162" ? "-mtc162" : "-mcpu=\(cpu ?? "tc26xx")" }
-        var driver: String { illd.map { "iLLD · \($0)" } ?? (buildOnly ? "裸机 C" : "iLLD · TC26B") }
+        var driver: String { illd.map { "iLLD · \($0)" } ?? (cpu == nil ? "iLLD · TC26B" : "裸机 C") }
     }
     struct Profile: Decodable { let khz: Int }
     let tools: [String: String?]
     let devices: [String]
+    let flashDevices: [String]
+    let experimentalDevices: [String]
     let boards: [String: Board]
     let profiles: [String: Profile]
     var missing: [String] { tools.compactMap { $0.value == nil ? $0.key : nil }.sorted() }
@@ -178,14 +182,21 @@ struct Monitor: Decodable {
         let speedKhz: Int
         let states: [String]
     }
+    struct Blocker: Decodable, Identifiable {
+        let id, name: String
+        let pid, port: Int
+        var detail: String { "\(name)（PID \(pid)） · 端口 \(port)" }
+    }
     struct Service: Decodable {
         let running: Bool
         let attached, busy: Bool?
+        let blocker: Blocker?
         let monitorError: String?
         let target: Target?
         let `protocol`: Int?
     }
     let device, adapter: String
+    let referenceOnly: Bool?
     let adapters: [USB]
     let daemon: Service
     let banks: [Bank]

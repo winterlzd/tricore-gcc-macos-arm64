@@ -2,7 +2,7 @@
 
 ## Current build provenance
 
-For the v1.1.0 SDK use [the release build](RELEASING.md). Apple Clang builds
+For the v1.2.0 SDK use [the release build](RELEASING.md). Apple Clang builds
 GCC, binutils, OpenOCD, Jim Tcl, GDB, aurix-usb, GMP, MPFR, MPC, ISL and libusb
 from source with `MACOSX_DEPLOYMENT_TARGET=13.0`. The GCC sources receive the
 two patches in `patches/`. `stage-target-runtime.py` verifies the previous

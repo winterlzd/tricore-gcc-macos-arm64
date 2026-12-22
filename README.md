@@ -11,18 +11,25 @@ source patches and relocation checks.
 
 ## 选择 TricoreKit 或 aurix CLI
 
-[下载 TricoreKit v1.1.0](https://github.com/winterlzd/tricore-gcc-macos-arm64/releases/download/v1.1.0/TricoreKit-macos-arm64.zip) · [独立 CLI](https://github.com/winterlzd/tricore-gcc-macos-arm64/releases/download/v1.1.0/aurix-cli.tar.gz) · [工具链与校验文件](https://github.com/winterlzd/tricore-gcc-macos-arm64/releases/tag/v1.1.0)
+[下载 TricoreKit v1.2.0](https://github.com/winterlzd/tricore-gcc-macos-arm64/releases/download/v1.2.0/TricoreKit-macos-arm64.zip) · [独立 CLI](https://github.com/winterlzd/tricore-gcc-macos-arm64/releases/download/v1.2.0/aurix-cli.tar.gz) · [工具链与校验文件](https://github.com/winterlzd/tricore-gcc-macos-arm64/releases/tag/v1.2.0)
 
-两种入口可以独立使用。原生 [TricoreKit](desktop/README.md) 提供工作台、工程管理、编译构建、固件烧录和调试。应用内置后端，首次启动即可从窗口准备工具链，无需安装命令行入口。已有工程可以直接打开。
+[TricoreKit](desktop/README.md) 是 macOS 26+ 原生桌面应用。解压后打开应用，首次启动时选择“下载并准备”即可安装工具链。按 `⌘N` 新建工程，或用 `⌘O` 打开已有工程。习惯终端的用户可以[单独安装 aurix CLI](#一键安装-aurix-cli)。两者共用工程、依赖缓存和本机调试服务。
 
-新建工程可选 TC2xx、TC3xx、TC4xx 共 11 个型号或系列。全部支持本地构建和离线镜像分析。在线烧录与调试限 TC264DA、TC264D，具体编译参数和支持范围见[工程模板](docs/AURIX-CLI.md#工程目标)。
+v1.2.0 为 TC2xx、TC3xx、TC4xx 共 11 个型号或系列提供本地构建、离线镜像分析、在线调试和 PFlash 烧录。TC264DA 和 TC387（龙邱 TC387QP）已通过实板验证，TC264D 尚未实测，其余 8 个目标的在线功能处于实验阶段。驱动版本、启动限制和各型号配置见[工程目标](docs/AURIX-CLI.md#工程目标)。
 
-```bash
-./desktop/build-app.sh
-open desktop/dist/TricoreKit.app
-```
+## TricoreKit 功能预览
 
-习惯终端的用户可以只安装下面的 CLI。`aurix status` 显示目标配置、PFlash 容量和已有连接，烧录时终端自动显示分阶段进度条。
+**工作台**　打开工程后，可以在同一页核对目标芯片、调试器和各核连接状态。按 `⌘B` 编译，再从“当前固件”进入烧录面板。
+
+![深色工作台显示 TC264DA 双核配置、2.5 MiB PFlash 布局和 Blink 工程的 firmware.elf](docs/screenshots/dashboard.png)
+
+**离线预演**　无需接板就能检查 ELF、HEX、BIN 或 S19 涉及的扇区。图中 TC264DA 示例的有效数据为 13.04 KiB，蓝色标出 `PF0:S0` 和 `PF0:S1`。要确定实际擦写范围，还需连接目标进行在线预演。
+
+![离线预演显示固件在 PF0 的前两个扇区，PF1 未涉及](docs/screenshots/flash-preview.png)
+
+**语言、外观与开发设置**　按 `⌘,` 切换简体中文、英语或日语，选择浅色、深色或跟随系统。还可设置是否恢复上次工程、设备刷新间隔和并行编译任务数，或[管理共享缓存](desktop/README.md#设置)。
+
+![浅色设置页显示简体中文、启动时恢复工程、每两秒刷新和自动并行编译](docs/screenshots/settings.png)
 
 ## 一键安装 aurix CLI
 
@@ -32,7 +39,7 @@ open desktop/dist/TricoreKit.app
 curl -fsSL https://raw.githubusercontent.com/winterlzd/tricore-gcc-macos-arm64/main/install.sh | bash
 ```
 
-脚本会自动将 `aurix` 加入 zsh 或 bash 的 `PATH`。新开终端后即可[创建并构建第一个项目](#aurix-调试与外设开发)。首次创建项目时会自动下载所需的工具链和库。
+脚本会自动将 `aurix` 加入 zsh 或 bash 的 `PATH`。新开终端后即可[创建并构建第一个项目](#aurix-调试与外设开发)。首次创建项目时会自动下载所需的工具链和库。`aurix status` 显示目标配置、PFlash 容量和已有连接，烧录时终端自动显示分阶段进度条。
 
 ## 当前版本和支持范围
 
@@ -49,7 +56,7 @@ curl -fsSL https://raw.githubusercontent.com/winterlzd/tricore-gcc-macos-arm64/m
 | 未包含 | QEMU、Infineon TAS Server |
 
 直接使用预编译工具链不需要 Homebrew。CMake、Ninja 等工程构建系统按项目需要单独提供。
-v1.1.0 重新编译了 macOS 宿主程序及依赖，逐个检查了 arm64 架构、最低系统版本、动态库路径和临时签名。发布前本地测试系统为 macOS 27.3.1，尚未在 macOS 13 实机验证。GUI 与 CLI 均使用 [v1.1.0 SDK](https://github.com/winterlzd/tricore-gcc-macos-arm64/releases/download/v1.1.0/aurix-sdk-macos-arm64.tar.gz)，按版本和 SHA-256 区分缓存。
+GUI 与 CLI 共用 [v1.2.0 SDK](https://github.com/winterlzd/tricore-gcc-macos-arm64/releases/download/v1.2.0/aurix-sdk-macos-arm64.tar.gz)，按版本和 SHA-256 区分缓存。新版 OpenOCD 修复了 TC22x、TC364 的 PFlash 布局检查和逐扇区空白检查。升级前请先结束当前任务并停止旧调试服务。发布前本地测试系统为 macOS 27.3.1，尚未在 macOS 13 实机验证。
 
 ## 快速使用
 
@@ -137,10 +144,9 @@ GCC `-v` 中的原构建路径是历史配置记录；当前工具和目标库�
 
 ## 从源码构建
 
-参见 [docs/BUILDING.md](docs/BUILDING.md)。
+构建桌面应用请参见 [TricoreKit 运行说明](desktop/README.md#运行)。构建工具链请参见 [docs/BUILDING.md](docs/BUILDING.md)。
 `sources.lock.json` 固定了三套工具链源码提交及四个宿主库的版本、URL、校验值。
-`sources/tricore-toolchain-source.tar.gz` 保存了本次实际使用的工具链源码，已含两个 GCC 补丁。
-`sources/` 中另附四个宿主库的原始源码包及安装时的 Homebrew 配方。
+发行附件按组件提供上游源码包，配套补丁保存在对应版本的 `patches/` 目录中。下载和校验方法见[源码清单](sources/README.md)。
 
 ## 许可证和源码提供
 

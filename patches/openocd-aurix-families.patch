@@ -1,0 +1,37 @@
+--- a/src/flash/nor/aurix_eflash.c
++++ b/src/flash/nor/aurix_eflash.c
+@@ -245,6 +245,12 @@
+ 	 * program flash, so the segment offset is the offset into it. */
+ 	end = (bank->base & 0x0fffffff) + bank->size;
+ 
++	/* TC36x PF1 starts at 3 MiB even on the 2 + 2 MiB layout.
++	 * FSIZE measures storage, not the reserved interval after PF0. */
++	if ((chipid & SCU_CHIPID_CHID) == 0x6000 && size_kb == 4096 &&
++		(bank->base & 0x0fffffff) == 0x300000 && bank->size == 0x200000)
++		end -= 0x100000;
++
+ 	if (end > size_kb * 1024) {
+ 		LOG_ERROR("Bank %s ends at 0x%08" PRIx32 " of program flash, but the device only has %" PRIu32
+ 				  " KiB. Check the flash bank declaration.",
+@@ -790,3 +796,7 @@
+ 	bool tc264 = chipid == 0x05476852 || chipid == 0x05466052;
+-	if (!tc2x_bank->dflash && (tc264 != tc264_pflash(flash_addr & 0x0fffffff, bank->size) ||
++	/* TC22x shares just the first 1 MiB layout, never TC264 PF1. */
++	bool tc22 = chipid_variant == 0x2000;
++	bool small = tc22 ? (flash_addr & 0x0fffffff) == 0 && bank->size == 0x100000 :
++		tc264 == tc264_pflash(flash_addr & 0x0fffffff, bank->size);
++	if (!tc2x_bank->dflash && (!small ||
+ 			(chipid_variant == 0x6000 && !tc264))) {
+@@ -797,3 +807,3 @@
+-	if (!tc264 && chipid_variant != SCU_CHIPID_CHID_TC27X && chipid_variant != SCU_CHIPID_CHID_TC29X) {
++	if (!tc22 && !tc264 && chipid_variant != 0x3000 && chipid_variant != SCU_CHIPID_CHID_TC27X && chipid_variant != SCU_CHIPID_CHID_TC29X) {
+ 		LOG_WARNING("Unknown TC2x CHIPID variant 0x%08" PRIx32
+ 					", treating it like a TC27x for bank layout.",
+@@ -1506,4 +1516,5 @@
+-		/* Verify each TC264 logical sector independently. */
+-		if (aurix_bank->tc2x && tc264_pflash(bank->base & 0x0fffffff, bank->size))
++		/* Never infer the state of a skipped prefix from the FSI failure
++		 * index. Refresh every PFlash sector on both backup passes. */
++		if (!aurix_bank->dflash)
+ 			verify_sectors = 1;
+ 

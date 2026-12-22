@@ -216,3 +216,43 @@ def prepare(library, progress):
         return executable, folder
     finally:
         os.close(fd)
+
+
+def cache_info(remove=None):
+    """Only manage pinned packages, under the same directory lock as prepare."""
+    packages = [SDK.name, CMAKE.name] + [
+        f"{name}-{commit[:12]}" for name, (_, commit, _, _) in LIBRARIES.items()
+    ]
+    if remove is not None and remove not in packages:
+        raise ValueError("Unknown cache package")
+    result = dict(path=str(CACHE), packages=[])
+    if not CACHE.exists() and not CACHE.is_symlink():
+        return result
+    marker = CACHE / ".aurix-cache"
+    if CACHE.is_symlink() or marker.is_symlink() or not marker.is_file():
+        raise ValueError("Unmanaged cache directory")
+    fd = os.open(CACHE, os.O_DIRECTORY | os.O_NOFOLLOW)
+    try:
+        lock = fcntl.LOCK_EX if remove else fcntl.LOCK_SH
+        try:
+            fcntl.flock(fd, lock | fcntl.LOCK_NB)
+        except BlockingIOError:
+            raise RuntimeError("Package cache is busy") from None
+        for name in packages:
+            folder = CACHE / name
+            if folder.is_symlink() or not folder.is_dir():
+                if name == remove:
+                    raise ValueError("Unknown cache package")
+                continue
+            if name == remove:
+                shutil.rmtree(folder)
+                continue
+            size = sum(
+                (Path(root) / file).lstat().st_size
+                for root, _, files in os.walk(folder)
+                for file in files
+            )
+            result["packages"].append(dict(name=name, size=size))
+        return result
+    finally:
+        os.close(fd)

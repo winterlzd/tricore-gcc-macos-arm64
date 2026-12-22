@@ -1,4 +1,4 @@
-"""TC26B PFlash transactions. An unreadable ECC page is never assumed erased."""
+"""AURIX PFlash transactions. An unreadable ECC page is never assumed erased."""
 
 import json
 import os
@@ -9,6 +9,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from .image import BASE, PAGE, check_boot, ranges, read_image, segments
+from .profiles import PROFILES
 
 CHUNK = 1024
 
@@ -19,10 +20,11 @@ class Sector:
     index: int
     start: int
     size: int
+    bank_name: str
 
     @property
     def name(self):
-        return f"PF{self.bank}:S{self.index}"
+        return f"{self.bank_name}:S{self.index}"
 
     def pages(self):
         return range(self.start, self.start + self.size, PAGE)
@@ -32,7 +34,7 @@ def geometry(device):
     for n, bank in enumerate(device["pflash"]):
         addr = int(bank["base"], 0)
         for i, size in enumerate(bank["logical"]):
-            yield Sector(n, i, addr, size)
+            yield Sector(n, i, addr, size, bank["name"])
             addr += size
 
 
@@ -82,12 +84,64 @@ def reference_image(device, args):
         "device": device["name"],
         "mode": "offline",
         "reference_only": True,
+        "experimental": device.get("experimental", False),
         "capacity_bytes": capacity,
         "image_bytes": sum(hi - lo for lo, hi in merged),
         "image_ranges": [[hex(lo), hex(hi)] for lo, hi in merged],
         "touched": touched,
         "preserve": preserve,
     }
+
+
+def preflight(t, device, sectors, writing=False):
+    """Check all affected banks before the first erase, including sparse images."""
+    profile = PROFILES.get(device["name"])
+    if not profile:
+        return
+    profile.check_capacity(
+        int(device["chip_id"], 0), sum(b["size"] for b in device["pflash"])
+    )
+    for number in sorted({s.bank for s in sectors}):
+        bank = device["pflash"][number]
+        t.check_stopped()
+        t.call(f"flash probe {number}")
+        info = t.call(f"capture {{flash info {number} sectors}}")
+        header = re.search(
+            r"(?m)^\s*#(\d+) : (\w+) at (0x[\da-fA-F]+), size (0x[\da-fA-F]+),", info
+        )
+        if not header or (
+            int(header[1]),
+            header[2],
+            int(header[3], 16),
+            int(header[4], 16),
+        ) != (number, profile.driver, int(bank["base"], 0) - 0x20000000, bank["size"]):
+            raise RuntimeError(f"Flash bank mismatch: {bank['name']}")
+        rows = re.findall(
+            r"(?m)^\s*#\s*(\d+): (0x[\da-fA-F]+) \((0x[\da-fA-F]+) \d+kB\) (not protected|protected|protection state unknown)\s*$",
+            info,
+        )
+        offset = 0
+        affected = {s.index for s in sectors if s.bank == number}
+        for i, (idx, start, size, state) in enumerate(rows):
+            if i >= len(bank["logical"]) or (
+                int(idx),
+                int(start, 16),
+                int(size, 16),
+            ) != (i, offset, bank["logical"][i]):
+                raise RuntimeError(f"Flash sector mismatch: {bank['name']}:S{i}")
+            if (
+                writing
+                and i in affected
+                and (
+                    state == "protected"
+                    or (profile.generation == "3" and state != "not protected")
+                )
+            ):
+                raise ValueError(f"Cannot write {bank['name']}:S{i}: {state}")
+            offset += int(size, 16)
+        if offset != bank["size"] or len(rows) != bank["sectors"]:
+            raise RuntimeError(f"Incomplete flash geometry: {bank['name']}")
+        t.check_stopped()
 
 
 def nonblank(t, bank):
@@ -114,6 +168,7 @@ def nonblank(t, bank):
 def capacity(t):
     """Measure whole nonblank sectors, never infer used bytes from their contents."""
     t.halt_all()
+    preflight(t, t.device, list(geometry(t.device)))
     banks = []
     for i, bank in enumerate(t.device["pflash"]):
         t.check_stopped()
@@ -231,11 +286,14 @@ def merge(block, mask, previous):
 
 
 def chunks(pages):
-    # Never read across holes, which can contain unreadable ECC pages.
+    # Keep transfers inside naturally aligned 1 KiB windows so even contiguous
+    # data never straddles a sector/bank boundary or crosses a sparse hole.
     for lo, hi in ranges(pages):
-        stop = int(hi, 0)
-        for start in range(int(lo, 0), stop, CHUNK):
-            yield start, min(start + CHUNK, stop)
+        start, stop = int(lo, 0), int(hi, 0)
+        while start < stop:
+            end = min(start - start % CHUNK + CHUNK, stop)
+            yield start, end
+            start = end
 
 
 def verify(t, pages, report=None):
@@ -276,7 +334,7 @@ def program(t, s, pages, report, done, total):
 def transaction(t, device, op, args, progress=lambda msg: None):
     started = time.monotonic()
     image = (
-        read_image(args["file"], args.get("address"))
+        read_image(args["file"], args.get("address"), device)
         if op in ("flash", "verify")
         else {}
     )
@@ -285,16 +343,16 @@ def transaction(t, device, op, args, progress=lambda msg: None):
         sectors = [
             s
             for s in all_sectors
-            if (f"PF{s.bank}", s.index) == (args["bank"], args["sector"])
+            if (s.bank_name, s.index) == (args["bank"], args["sector"])
         ]
         if not sectors or sectors[0].start == BASE:
-            raise ValueError("Invalid sector or protected BMHD0 sector")
+            raise ValueError("Invalid sector or protected first PFlash sector")
     elif op == "backup":
         sectors = all_sectors
     else:
         sectors = [s for s in all_sectors if any(a in image for a in s.pages())]
-    if op == "flash":
-        for raw in device["boot"]["bmhd"]:
+    if op == "flash" and device["name"].startswith("TC2"):
+        for raw in device.get("boot", {}).get("bmhd", ("0x80000000", "0x80020000")):
             addr = int(raw, 0) | 0x20000000
             if addr in image:
                 if not all(image[addr][1]):
@@ -310,14 +368,21 @@ def transaction(t, device, op, args, progress=lambda msg: None):
         capacity_bytes=sum(s.size for s in all_sectors),
         image_pages=ranges(image),
     )
+    burst_size = device.get("burst", 256)
+    if "driver" in device:
+        result.update(
+            experimental=device.get("experimental", False),
+            driver=device["driver"],
+            burst=burst_size,
+        )
     if not t:
-        bursts = {a & ~255 for a in image}
+        bursts = {a - a % burst_size for a in image}
         return dict(
             result,
             possible_erase=result["touched"],
             preserve_unlisted_bytes=True,
             blank_write_pages=ranges(
-                a for b in bursts for a in range(b, b + 256, PAGE)
+                a for b in bursts for a in range(b, b + burst_size, PAGE)
             ),
         )
     report = Progress(progress, result)
@@ -325,6 +390,7 @@ def transaction(t, device, op, args, progress=lambda msg: None):
     t.halt_all()
     if t.device != device:
         raise ValueError("Target changed")
+    preflight(t, device, sectors, writing=op in ("flash", "erase"))
     if op == "verify":
         verify(t, image, report)
         return dict(result, verified=True, seconds=time.monotonic() - started)
@@ -347,11 +413,11 @@ def transaction(t, device, op, args, progress=lambda msg: None):
         for a in s.pages():
             if a in image:
                 after[a] = merge(*image[a], before.get(a, bytes(PAGE)))
-        # OpenOCD flash write_bank rounds both ends to 256-byte bursts.
+        # OpenOCD rounds both ends to 256-byte (TC2/3) or 512-byte (TC4) bursts.
         # Plan every padded page and verify it. Never program a burst twice.
         if not before:
-            for burst in {a & ~255 for a in after}:
-                for a in range(burst, burst + 256, PAGE):
+            for burst in {a - a % burst_size for a in after}:
+                for a in range(burst, burst + burst_size, PAGE):
                     after.setdefault(a, bytes(PAGE))
         if before == after:
             result["preserve"].append(s.name)

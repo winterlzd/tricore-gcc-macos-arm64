@@ -49,6 +49,8 @@ def install():
                 stage / folder,
                 ignore=shutil.ignore_patterns("__pycache__", "*.pyc", ".DS_Store"),
             )
+        if (source / "driver/direct/bin/openocd").is_file():
+            shutil.copytree(source / "driver", stage / "driver")
         (stage / "bin").mkdir()
         shutil.copy2(source / "bin/aurix", stage / "bin/aurix")
         (stage / "bin/aurix").chmod(0o755)

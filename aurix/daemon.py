@@ -15,6 +15,7 @@ from .core import ROOT
 from .service import Session, offline, prepare
 
 HOST, PORT = "127.0.0.1", 7290
+PROTOCOL = 3
 HOME = Path.home() / ".aurix"
 TOKEN = HOME / "token"
 
@@ -47,12 +48,14 @@ class Handler(BaseHTTPRequestHandler):
                 if not self.server.lock.acquire(blocking=False):
                     raise RuntimeError("Device busy")
                 try:
+                    self.server.activity = secrets.token_hex(8)
                     if self.server.stopping:
                         raise RuntimeError("Daemon stopping")
                     return self.server.session.execute(
                         op, prepare(op, args, Path.cwd())
                     )
                 finally:
+                    self.server.activity = None
                     self.server.lock.release()
 
             result = mcp.rpc(body, run)
@@ -80,10 +83,11 @@ class Handler(BaseHTTPRequestHandler):
             if op == "status":
                 result = dict(
                     running=True,
-                    protocol=2,
+                    protocol=PROTOCOL,
                     pid=os.getpid(),
                     attached=bool(server.session.target),
                     busy=server.lock.locked(),
+                    activity=getattr(server, "activity", None),
                     mcp=f"http://{HOST}:{PORT}/mcp",
                     token_file=str(TOKEN),
                     project=str(Path.cwd()),
@@ -109,6 +113,7 @@ class Handler(BaseHTTPRequestHandler):
                 raise RuntimeError("Device busy")
             else:
                 try:
+                    server.activity = secrets.token_hex(8)
                     if op == "stop":
                         server.stopping = True
                         server.session.close()
@@ -119,6 +124,7 @@ class Handler(BaseHTTPRequestHandler):
                     else:
                         result = server.session.execute(op, body["args"], progress)
                 finally:
+                    server.activity = None
                     server.lock.release()
             self.send_json(dict(result=result))
         except Exception as exc:
@@ -200,5 +206,8 @@ def execute(op, args, progress=lambda msg: None):
     args = prepare(op, args, Path.cwd())
     if offline(op, args):
         return Session().execute(op, args)
-    manage("start")
+    if manage("start").get("protocol") != PROTOCOL:
+        raise RuntimeError(
+            "Outdated debug service. Finish active work, then run aurix daemon stop and retry."
+        )
     return request(op, args, progress)

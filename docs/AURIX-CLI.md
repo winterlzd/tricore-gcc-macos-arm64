@@ -22,11 +22,13 @@ aurix build
 aurix flash --dry-run
 ```
 
+TricoreKit 和 `aurix build` 默认按逻辑 CPU 数量并行编译，无法检测时使用 4 路。可用 `CMAKE_BUILD_PARALLEL_LEVEL=4 aurix build` 限制并行任务数。
+
 安装脚本显示 CLI 安装总进度。`aurix setup`、`aurix new` 和 `aurix build` 按需下载 SDK、CMake 和板级库。终端会按文件显示下载进度、字节数、速度及校验状态。服务器未返回文件大小时先显示已下载的字节数。可用 `--tui` 强制开启进度条，`--no-tui` 改为日志，`--events` 输出结构化事件。
 
 下载的文件经 SHA-256 校验后保存在 `~/Library/Caches/aurix/`，多个工程和 TricoreKit 共用。若 TricoreKit 已准备好依赖，CLI 会直接复用。下载失败时不会创建工程目录，修复网络后可重试。缓存齐全后可离线新建和构建。
 
-- [v1.1.0 SDK](https://github.com/winterlzd/tricore-gcc-macos-arm64/releases/download/v1.1.0/aurix-sdk-macos-arm64.tar.gz) 约 206 MiB，包含 TriCore GCC、TC2xx iLLD、OpenOCD、GDB 和 USB 工具，面向 Apple Silicon 和 macOS 13+。CLI 和 TricoreKit 共用 `sdk-v1.1.0-<SHA256 前 12 位>` 缓存，旧版本缓存可保留。
+- [v1.2.0 SDK](https://github.com/winterlzd/tricore-gcc-macos-arm64/releases/download/v1.2.0/aurix-sdk-macos-arm64.tar.gz) 约 206 MiB，包含 TriCore GCC、TC2xx iLLD、OpenOCD、GDB 和 USB 工具，面向 Apple Silicon 和 macOS 13+。CLI 和 TricoreKit 共用 `sdk-v1.2.0-<SHA256 前 12 位>` 缓存，旧版本缓存可保留。
 - 优先使用 `PATH` 中的 CMake 3.20+，缺少时下载 Kitware CMake 4.1.2。不会修改系统 CMake。
 - 通用工程使用 `aurix new my_project --board tc264`，默认使用 iLLD 和 miniWiggler V3 配置。`seekfree-tc264` 和 `longqiu-tc264` 分别下载下文所列的逐飞或龙邱源码。只使用 iLLD 时加 `--no-board-library`。
 - 单独执行 `aurix setup` 可提前准备 SDK 和 CMake。
@@ -44,9 +46,10 @@ aurix flash --dry-run
 | 目标 | `--board` | 编译配置 | 支持范围 |
 | --- | --- | --- | --- |
 | TC264DA、TC264D | `tc264`、`tc264d` | `-mcpu=tc26xx`，TC26B iLLD 双核模板 | 构建、离线分析、在线烧录和调试，实测仅 TC264DA |
-| TC22x、TC23x、TC277、TC297 | `tc22x`、`tc23x`、`tc277`、`tc297` | GCC 对应系列启动文件，TC22A、TC23A、TC27D、TC29B iLLD | 构建与离线分析 |
-| TC364、TC375 | `tc364`、`tc375` | `-mtc162`，自带 CPU0 最小启动代码和链接脚本 | 构建与离线分析 |
-| TC387、TC397、TC4Dx | `tc387`、`tc397`、`tc4dx` | `-mcpu=tc38xx`、`-mcpu=tc39xx`、`-mcpu=tc4DAx`，GCC 启动文件 | 构建与离线分析 |
+| TC22x、TC23x、TC277、TC297 | `tc22x`、`tc23x`、`tc277`、`tc297` | GCC 对应系列启动文件，TC22A、TC23A、TC27D、TC29B iLLD | 构建、离线分析、实验性调试与烧录，分别显示 1、1、3、3 核 |
+| TC364、TC375 | `tc364`、`tc375` | `-mtc162`，自带 CPU0 最小启动代码和链接脚本 | 构建、离线分析、实验性调试与烧录，分别显示 2、3 核 |
+| TC387 | `tc387` | `-mcpu=tc38xx`，GCC 启动文件 | 构建、离线分析、在线调试与烧录，显示 4 个应用核，已在龙邱 TC387QP 上验证 |
+| TC397、TC4Dx | `tc397`、`tc4dx` | `-mcpu=tc39xx`、`-mcpu=tc4DAx`，GCC 启动文件 | 构建、离线分析、实验性调试与烧录，均显示 6 个应用核 |
 
 以 TC375 为例，以下命令会生成 `build/firmware.elf`、`build/firmware.hex` 和链接映射，并分析固件涉及的地址和扇区。
 
@@ -57,7 +60,7 @@ aurix build
 aurix flash --dry-run
 ```
 
-离线模板提供 CPU0 计数示例。TC3xx 和 TC4Dx 使用裸机 C。TC364、TC375 共用保守的 2 MiB PF0 和 48 KiB DSPR 链接区域，未配置 UCB、看门狗、中断向量或从核。工作台显示的系列总容量可能大于链接脚本使用的区域。离线分析检查镜像地址范围和重叠，不校验上电启动条件，也不生成擦写计划。移植到具体板卡前需核对料号、内存布局、启动代码与时钟设置。
+TC387 和实验性目标的模板提供 CPU0 计数示例。TC3xx 和 TC4Dx 使用裸机 C。TC364、TC375 共用保守的 2 MiB PF0 和 48 KiB DSPR 链接区域，未配置 UCB、看门狗、中断向量或从核。工作台显示的系列总容量可能大于链接脚本使用的区域。离线分析检查镜像地址范围和重叠，不校验上电启动条件，也不生成擦写计划。移植到具体板卡前需核对料号、内存布局、启动代码与时钟设置。
 
 ## 逐飞 TC264DA 闪灯实测
 
@@ -100,7 +103,23 @@ aurix reset
 
 `--adapter seekfree|longqiu|miniwiggler-v3|triboard` 选择通信参数，工程默认采用板型配置，工程外默认 `miniwiggler-v3`。同一 VID/PID 可对应不同产品，USB 名称仅供参考。逐飞 2 MHz 有历史实测，龙邱和 TriBoard 的 1 MHz 是试用值。TriBoard V3.5 曾出现 OSTATE 读取失败。
 
-复用 TC26x 双核引导配置，读取 SCU_CHIPID 和两个 CPU_ID，接受 TC264DA BC `0x05476852` 和 TC264D BC `0x05466052`。`--device` 可以限制期望型号。模板默认要求 TC264DA。历史脚本验证过 TC264DA 的 RAM 和 PF1 S0 小段编程，CLI 的 PF0 烧录和运行结果见[逐飞 TC264DA 闪灯实测](#逐飞-tc264da-闪灯实测)。
+工程内在线操作使用 `aurix.json` 指定的目标。工程外首次连接其他系列时需显式指定型号，例如 `aurix debug --device TC375`。省略型号时首次连接使用 TC26x 双核配置，读取 SCU_CHIPID 和两个 CPU_ID，接受 TC264DA BC `0x05476852` 和 TC264D BC `0x05466052`。历史脚本验证过 TC264DA 的 RAM 和 PF1 S0 小段编程，CLI 的 PF0 烧录和运行结果见[逐飞 TC264DA 闪灯实测](#逐飞-tc264da-闪灯实测)。
+
+实验性目标尚未实板验证。配置见 [profiles.py](../aurix/profiles.py)。TC2xx、TC3xx 检查 SCU_CHIPID 的系列字段，TC4Dx 检查 UCB_CHIPID 的产品字段，随后校验各应用核的 CPU_ID。这只能确认系列和内核类型，请另行核对具体料号、版本和板上固件。TC4Dx 不连接 CPUcs，Trap 使用 CPU0 HRA，复位状态读取 SMM_RSTSTAT。
+
+### 多系列 PFlash 驱动
+
+v1.2.0 SDK 的直连版 OpenOCD 已包含[多系列补丁](../patches/openocd-aurix-families.patch)，修复了 TC22x PF0、TC364 PF1 的布局检查和逐扇区空白检查。从源码运行时，先执行 `bash scripts/build-aurix.sh direct`，再使用仓库的 `bin/aurix`。升级时请在当前任务结束后执行 `aurix daemon stop`。对下表中的目标，在工程外每次在线访问 PFlash 都需传入 `--device`。
+
+| 目标 | OpenOCD 驱动 | 应用 PFlash | 写入对齐 |
+| --- | --- | --- | --- |
+| TC22x、TC23x、TC277、TC297 | `tc2x_eflash` | 1、2、4、8 MiB，变长逻辑扇区 | 256 B |
+| TC364、TC375、TC387、TC397 | `tc3x_eflash` | 4、6、10、16 MiB，TC364 的 `0x80200000` 至 `0x80300000` 左闭右开区间不可用 | 256 B |
+| TC4Dx eFlash | `tc4x_eflash` | 20 MiB，P00 至 P51 共 12 个 Bank | 512 B |
+
+表中的 TC2xx、TC3xx 驱动核对 `FSIZE`，TC4Dx 依赖产品标识与固定的 20 MiB 布局，无法从 CHIPID 独立验证容量。操作前逐项比对 OpenOCD 的 Bank、扇区偏移与大小。TC3xx 拒绝写入受保护或保护状态未知的目标扇区。TC2xx、TC4Dx 驱动不提供逐扇区保护状态，写保护由芯片执行，不尝试解除。在线预演和校验也会探测 Bank。TC3xx 驱动可能改变看门狗及 SMU 状态，TC2xx、TC3xx 的辅助程序会使用 CPU0 暂存 RAM。操作后建议复位。不要依赖调试前的运行上下文。
+
+在 TC375 工程中可先运行 `aurix status` 查看探头，再在确认允许复位的情况下运行 `aurix flash --dry-run --live`。`aurix flash` 会实际改写 PFlash。TC3xx 和 TC4Dx 不写 UCB，校验通过不能保证上电启动，板上启动配置必须与固件入口匹配。
 
 ```bash
 aurix probe
@@ -111,7 +130,7 @@ aurix flash --dry-run --live
 
 ## 容量与终端进度
 
-`aurix status` 只枚举 USB、加载芯片配置并查询已存在的会话，不主动启动服务或连接芯片。未连接时显示所选型号的标称容量。`aurix capacity` 会连接、暂停双核并做硬件空白检查，显示各 Bank 的非空扇区总容量。非空扇区可能只用了几页，这个数字无法直接换算成已写入字节数。
+`aurix status` 只枚举 USB、加载芯片配置并查询已存在的会话，不主动启动服务或连接芯片。未连接时显示所选型号的标称容量。`aurix capacity` 会连接、暂停应用核并做硬件空白检查，显示各 Bank 的非空扇区总容量。非空扇区可能只用了几页，这个数字无法直接换算成已写入字节数。
 
 交互式终端默认显示无需输入的进度条。`aurix flash --tui` 强制启用，`aurix flash --no-tui` 输出普通日志。重定向 stderr 或使用 `--json` 时默认关闭动态刷新。扫描按检查过的扇区容量计数，写入以读回通过的字节计数，最终校验按涉及的 32 字节页计数。每个阶段独立计数，进度达到 100% 仅表示该阶段完成。烧录结果包含固件有效数据量、PFlash 容量与计划写入量。
 
@@ -119,7 +138,7 @@ aurix flash --dry-run --live
 
 ## 烧录与备份
 
-下列命令为独立示例。`flash` 默认执行写入，`erase` 会清除指定扇区。在线预演、备份、校验、擦写都会暂停双核并保持暂停。操作时请断开外部 GDB。确认运行安全后用 `aurix reset` 重新启动。
+下列命令为独立示例。`flash` 默认执行写入，`erase` 会清除指定扇区。在线预演、备份、校验、擦写都会暂停应用核并保持暂停。操作时请断开外部 GDB。确认运行安全后用 `aurix reset` 重新启动。
 
 ```bash
 aurix flash firmware.hex --dry-run
@@ -132,8 +151,8 @@ aurix erase --bank PF1 --sector 0 --dry-run
 aurix erase --bank PF1 --sector 0
 ```
 
-- ELF 通过本仓库的 objcopy 按节加载地址导出。HEX 和 S19 检查记录长度、校验和与终止记录。BIN 必须指定地址。缓存别名 `0x80000000` 规范到 `0xA0000000`。仅允许 2.5 MiB TC264 PFlash，拒绝重叠、RAM、DFlash、UCB、越界和无效 BMHD0。禁止直接擦除 PF0 S0。
-- 离线预演给出涉及和保留的扇区、可能擦除的扇区、镜像页及空白时的写入范围，区间右端不包含在内。在线 `--dry-run --live` 双读后显示实际擦除与写入计划。差异比较按逻辑扇区进行。非空扇区改动时合并旧数据并整扇区恢复。空白扇区按 OpenOCD 的 256 字节对齐要求补零，未涉及的突发块保持擦除。每块写后读回，最后按固件有效字节再校验。
+- ELF 通过本仓库的 objcopy 按节加载地址导出。HEX 和 S19 检查记录长度、校验和与终止记录。BIN 必须指定地址。缓存别名 `0x80000000` 规范到 `0xA0000000`。仅允许目标的应用 PFlash，拒绝重叠、RAM、DFlash、UCB、地址空洞和越界。TC2xx 写入 BMHD0 时校验标识与 CRC。禁止单独擦除首个 PFlash 扇区。
+- 离线预演给出涉及和保留的扇区，TC264 额外显示镜像页及空白时的写入范围。在线 `--dry-run --live` 双读后显示实际擦除与写入计划。非空扇区改动时合并旧数据并整扇区恢复。空白扇区按对应驱动的突发写入长度补零，未涉及的突发块保持擦除。每块写后读回，最后按固件有效字节再校验。
 - 写后读回、最终校验和独立 `verify` 都按连续地址合并读取，每次最多 1 KiB，跳过镜像中的整页空洞。连续 1 KiB 的校验只需一次 OpenOCD 读取，数据不匹配时仍定位到 32 字节页。总耗时还取决于双读、擦写和调试器速度。
 - 默认备份保存在 `build/backups/pflash-*/`。`backup` 扫描整个 PFlash，自动备份只覆盖此次涉及的扇区。`map.json` 标明已擦除扇区、数据范围和缺口。`pflash.hex` 只含数据，不含 ECC 位，重新写入它不会清除清单中的空白区域。备份可能含敏感固件，应移出可清理的构建目录妥善保存。
 - 仅硬件空白检查通过的扇区可跳过读取。非空扇区读取失败时缩小到 32 字节。两次扫描不一致直接失败，稳定缺口生成 `partial.hex` 并阻止擦写。混有无法读取的空白页时也会中止。断电或中断写入可能损坏固件，无自动回滚。

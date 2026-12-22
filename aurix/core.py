@@ -1,4 +1,5 @@
 import json
+import os
 import plistlib
 import shutil
 import subprocess
@@ -7,8 +8,11 @@ from pathlib import Path
 from . import packages
 from .install import APP, CACHE
 from .packages import ROOT, sdk_path
+from .profiles import PROFILES
 
-OCD = sdk_path("tools/aurix/direct/bin/openocd")
+OCD = ROOT / "driver/direct/bin/openocd"
+if not OCD.is_file():
+    OCD = sdk_path("tools/aurix/direct/bin/openocd")
 USB = sdk_path("tools/aurix/bin/aurix-usb")
 GDB = sdk_path("tools/aurix/bin/tricore-elf-gdb")
 TRICORE = sdk_path("tools/tricore")
@@ -26,11 +30,13 @@ def profiles(folder):
 
 ADAPTERS = profiles("adapters")
 BOARDS = profiles("boards")
-DEVICES = {}
+DEVICES = {}  # Exact CHIPID profiles with a PFlash driver
 MAPS = {}
 for path in (ROOT / "devices").glob("*/*.yaml"):
     device = load(path)
     if device.get("reference_only"):
+        if device["name"] in PROFILES:
+            device["experimental"] = not device.get("verified")
         for bank in device["pflash"]:
             for kind in ("logical", "physical"):
                 bank[kind] = [
@@ -43,6 +49,18 @@ for path in (ROOT / "devices").glob("*/*.yaml"):
         device.update(load(path.with_name(layout + "-common.yaml")))
         DEVICES[device["name"]] = device
         MAPS[device["name"]] = device
+
+
+DEBUG_DEVICES = DEVICES | {
+    name: dict(
+        MAPS[name],
+        cores=profile.cores,
+        driver=profile.driver,
+        burst=profile.burst,
+        page=32,
+    )
+    for name, profile in PROFILES.items()
+}
 
 
 def command(args, **kwargs):
@@ -113,7 +131,11 @@ def doctor():
     return dict(
         tools={k: str(p) if p and Path(p).exists() else None for k, p in paths.items()},
         adapters=adapters() if USB.exists() else [],
-        devices=sorted(DEVICES),
+        devices=sorted(DEBUG_DEVICES),
+        flash_devices=sorted(DEBUG_DEVICES),
+        experimental_devices=sorted(
+            name for name, device in DEBUG_DEVICES.items() if device.get("experimental")
+        ),
         boards=BOARDS,
         profiles=ADAPTERS,
         offline_maps=sorted(MAPS),
@@ -144,6 +166,7 @@ def new(path, board, progress=lambda msg: None, board_library=True):
         )
         if config["cpu"] == "tc162":
             shutil.copytree(ROOT / "templates/tc162", path, dirs_exist_ok=True)
+    if config["device"] not in DEBUG_DEVICES:
         return result
     (path / ".vscode").mkdir()
     launch = dict(
@@ -193,7 +216,9 @@ def build(seekfree=None, longqiu=None, progress=lambda msg: None, stream=False):
         f"-DILLD_ROOT={ILLD}",
         *options,
     ]
-    compile_args = [cmake, "--build", "build", "--parallel", "6"]
+    compile_args = [cmake, "--build", "build"]
+    if not os.environ.get("CMAKE_BUILD_PARALLEL_LEVEL"):
+        compile_args.extend(["--parallel", str(os.cpu_count() or 4)])
     if stream:
         for args in (configure, compile_args):
             tail = []

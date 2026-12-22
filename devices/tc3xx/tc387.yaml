@@ -2,7 +2,7 @@
   "name": "TC387",
   "family": "TC38x",
   "reference_only": true,
-  "verified": false,
+  "verified": "Longqiu TC387QP",
   "source": "https://raw.githubusercontent.com/Infineon/illd_release_tc3x/0ac35954997fc5045f25f477c29c169bd4dd23da/src/BaseSw/iLLD/TC3xx/Tricore/_Impl/TC38x/IfxFlash_cfg_TC38x.c",
   "pflash": [
     {

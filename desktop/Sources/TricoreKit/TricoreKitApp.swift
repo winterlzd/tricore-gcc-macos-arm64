@@ -5,6 +5,22 @@ import UniformTypeIdentifiers
 // expose the @State macro in the SDK but omit its SwiftUIMacros plugin.
 typealias ViewState<Value> = SwiftUI.State<Value>
 
+enum AppInfo {
+    static let repository = URL(string: "https://github.com/winterlzd/tricore-gcc-macos-arm64")!
+
+    @MainActor static func showAbout(_ t: Localizer) {
+        let paragraph = NSMutableParagraphStyle()
+        paragraph.alignment = .center
+        let link = NSAttributedString(
+            string: t("GitHub 项目主页"),
+            attributes: [
+                .link: repository, .paragraphStyle: paragraph, .font: NSFont.systemFont(ofSize: 13),
+                .foregroundColor: NSColor.linkColor, .toolTip: repository.absoluteString,
+            ])
+        NSApp.orderFrontStandardAboutPanel(options: [.credits: link])
+    }
+}
+
 @main
 struct TricoreKitApp: App {
     @ViewState private var workspace = Workspace()
@@ -22,19 +38,26 @@ struct TricoreKitApp: App {
         .windowToolbarStyle(.unified(showsTitle: false))
         .windowResizability(.contentMinSize)
         .commands {
-            CommandGroup(replacing: .newItem) {
-                Button("新建工程…") { workspace.creating = true }.keyboardShortcut("n").disabled(workspace.busy)
-                Button("打开工程…") { workspace.pickProject() }.keyboardShortcut("o").disabled(workspace.busy)
-                Button("选择固件…") { workspace.pickFirmware() }.keyboardShortcut("u").disabled(workspace.busy)
+            CommandGroup(replacing: .appInfo) {
+                Button(workspace.t("关于 TricoreKit")) { AppInfo.showAbout(workspace.t) }
             }
-            CommandMenu("工程") {
-                Button("编译构建") { workspace.build() }.keyboardShortcut("b")
+            CommandGroup(replacing: .appSettings) {
+                Button(workspace.t("设置…")) { workspace.page = .settings }.keyboardShortcut(",")
+            }
+            CommandGroup(replacing: .newItem) {
+                Button(workspace.t("新建工程…")) { workspace.creating = true }.keyboardShortcut("n").disabled(workspace.busy)
+                Button(workspace.t("打开工程…")) { workspace.pickProject() }.keyboardShortcut("o").disabled(workspace.busy)
+                Button(workspace.t("选择固件…")) { workspace.pickFirmware() }.keyboardShortcut("u").disabled(workspace.busy)
+            }
+            CommandMenu(workspace.t("工程")) {
+                Button(workspace.t("编译构建")) { workspace.build() }.keyboardShortcut("b")
                     .disabled(workspace.project == nil || workspace.busy)
-                Button("编译、烧录并运行…") { workspace.confirmation = .cycle }.keyboardShortcut("r")
-                    .disabled(workspace.project == nil || workspace.busy || !workspace.canConnect)
+                Button(workspace.t("编译、烧录并运行…")) { workspace.confirmation = .cycle }.keyboardShortcut("r")
+                    .disabled(
+                        workspace.project == nil || workspace.busy || !workspace.supportsFlash || !workspace.canConnect)
                 Divider()
-                Button("调试") { workspace.page = .debug }.keyboardShortcut("d")
-                Button("刷新状态") { Task { await workspace.refresh() } }.keyboardShortcut(
+                Button(workspace.t("调试")) { workspace.page = .debug }.keyboardShortcut("d")
+                Button(workspace.t("刷新状态")) { Task { await workspace.refresh() } }.keyboardShortcut(
                     "r", modifiers: [.command, .shift])
             }
         }
@@ -54,11 +77,11 @@ func pickURL(_ title: String, directory: Bool, types: [String] = []) -> URL? {
 
 extension Workspace {
     func pickProject() {
-        if let url = pickURL("选择工程根目录", directory: true) { open(url) }
+        if let url = pickURL(t("选择工程根目录"), directory: true) { open(url) }
     }
     func pickFirmware() {
         let types = ["elf", "bin", "hex", "ihex", "s19", "srec", "s28", "s37", "mot"]
-        if let url = pickURL("选择固件", directory: false, types: types) { selectFirmware(url) }
+        if let url = pickURL(t("选择固件"), directory: false, types: types) { selectFirmware(url) }
     }
 }
 
@@ -87,24 +110,27 @@ struct RootView: View {
                         Image(systemName: "cpu").foregroundStyle(.secondary)
                         Text(workspace.device).font(.headline)
                     }
-                    Text(workspace.buildOnly ? workspace.board?.compiler ?? "—" : workspace.adapter).font(.caption)
+                    Text(workspace.adapter).font(.caption)
                         .foregroundStyle(.secondary)
-                    StatusDot(text: workspace.connection, color: workspace.connectionColor)
+                    ConnectionStatus()
                 }.padding(.horizontal, 20).padding(.bottom, 20)
             }
-            .navigationSplitViewColumnWidth(min: 180, ideal: 204, max: 254)
+            .navigationSplitViewColumnWidth(min: 196, ideal: 210, max: 254)
         } detail: {
             VStack(spacing: 0) {
                 ScrollView {
                     VStack(alignment: .leading, spacing: 18) {
                         if let message = workspace.monitorError {
-                            Label(message, systemImage: "exclamationmark.triangle").foregroundStyle(.orange)
+                            Label(workspace.t.diagnostic(message), systemImage: "exclamationmark.triangle")
+                                .foregroundStyle(.orange)
                         }
                         if let tools = workspace.tools, !tools.missing.isEmpty {
                             HStack {
-                                Label("缺少工具  \(tools.missing.joined(separator: "、"))", systemImage: "arrow.down.circle")
+                                Label(
+                                    workspace.t("缺少工具  %@", tools.missing.joined(separator: workspace.t.separator)),
+                                    systemImage: "arrow.down.circle")
                                 Spacer()
-                                Button("下载并准备") { workspace.requestSetup() }.disabled(workspace.busy)
+                                Button(workspace.t("下载并准备")) { workspace.requestSetup() }.disabled(workspace.busy)
                             }.panel()
                         }
                         switch workspace.page {
@@ -112,14 +138,8 @@ struct RootView: View {
                         case .projects: ProjectsView()
                         case .build: BuildView()
                         case .flash: FlashView()
-                        case .debug:
-                            if workspace.buildOnly {
-                                ContentUnavailableView(
-                                    "\(workspace.device) 仅支持离线开发", systemImage: "cpu",
-                                    description: Text("可创建工程、编译和分析镜像。在线调试目前支持 TC264D 与 TC264DA。"))
-                            } else {
-                                DebugView()
-                            }
+                        case .debug: DebugView()
+                        case .settings: SettingsView()
                         }
                     }
                     .contentControls()
@@ -130,18 +150,19 @@ struct RootView: View {
             }
             .scrollContentBackground(.hidden)
             .background(.clear)
-            .navigationTitle(workspace.page.rawValue)
+            .navigationTitle(workspace.t(workspace.page.rawValue))
             .toolbar {
                 ToolbarItem(placement: .navigation) {
-                    Text(workspace.page.rawValue).font(.title3.bold()).foregroundStyle(.primary)
+                    Text(workspace.t(workspace.page.rawValue)).font(.title3.bold()).foregroundStyle(.primary)
+                        .padding(.leading, 20)
                 }.sharedBackgroundVisibility(.hidden)
                 ToolbarSpacer(.flexible, placement: .primaryAction)
                 ToolbarItem(placement: .primaryAction) {
                     Menu {
-                        Button("新建工程…", systemImage: "plus") { workspace.creating = true }
-                        Button("打开工程…", systemImage: "folder") { workspace.pickProject() }
+                        Button(workspace.t("新建工程…"), systemImage: "plus") { workspace.creating = true }
+                        Button(workspace.t("打开工程…"), systemImage: "folder") { workspace.pickProject() }
                         if !workspace.recent.isEmpty {
-                            Section("最近打开") {
+                            Section(workspace.t("最近打开")) {
                                 ForEach(workspace.recent, id: \.self) { path in
                                     Button {
                                         workspace.open(URL(filePath: path, directoryHint: .isDirectory))
@@ -154,24 +175,29 @@ struct RootView: View {
                             }
                         }
                     } label: {
-                        Label(workspace.project?.name ?? "打开工程", systemImage: "folder").labelStyle(.titleAndIcon)
-                            .lineLimit(1)
+                        Label(workspace.project?.name ?? workspace.t("打开工程"), systemImage: "folder").labelStyle(
+                            .titleAndIcon
+                        )
+                        .lineLimit(1).truncationMode(.middle).frame(maxWidth: 200)
                     }.menuStyle(.automatic).menuIndicator(.visible).disabled(workspace.busy)
                 }
                 ToolbarSpacer(.fixed, placement: .primaryAction)
                 ToolbarItemGroup(placement: .primaryAction) {
-                    Button("编译构建", systemImage: "hammer") { workspace.build() }
-                        .disabled(workspace.busy || workspace.project == nil).help("编译构建  ⌘B")
-                    Button("编译、烧录并运行", systemImage: "play.fill") { workspace.confirmation = .cycle }
-                        .disabled(workspace.busy || workspace.project == nil || !workspace.canConnect).help(
-                            "编译、烧录并运行  ⌘R")
-                    Button("选择固件", systemImage: "bolt") { workspace.pickFirmware() }
-                        .disabled(workspace.busy).help("选择固件  ⌘U")
+                    Button(workspace.t("编译构建"), systemImage: "hammer") { workspace.build() }
+                        .disabled(workspace.busy || workspace.project == nil).help(workspace.t("编译构建") + "  ⌘B")
+                    Button(workspace.t("编译、烧录并运行"), systemImage: "play.fill") { workspace.confirmation = .cycle }
+                        .disabled(
+                            workspace.busy || workspace.project == nil || !workspace.supportsFlash
+                                || !workspace.canConnect
+                        ).help(
+                            workspace.t("编译、烧录并运行") + "  ⌘R")
+                    Button(workspace.t("选择固件"), systemImage: "bolt") { workspace.pickFirmware() }
+                        .disabled(workspace.busy).help(workspace.t("选择固件") + "  ⌘U")
                 }
                 ToolbarSpacer(.fixed, placement: .primaryAction)
                 ToolbarItem(placement: .primaryAction) {
-                    Button("刷新状态", systemImage: "arrow.clockwise") { Task { await workspace.refresh() } }
-                        .disabled(workspace.busy).help("刷新状态")
+                    Button(workspace.t("刷新状态"), systemImage: "arrow.clockwise") { Task { await workspace.refresh() } }
+                        .disabled(workspace.busy).help(workspace.t("刷新状态"))
                 }
             }
         }
@@ -192,26 +218,40 @@ struct RootView: View {
         .sheet(isPresented: $workspace.showingSetup) {
             ToolchainSetup().environment(workspace).interactiveDismissDisabled()
         }
-        .alert("操作失败", isPresented: Binding(get: { workspace.error != nil }, set: { if !$0 { workspace.error = nil } }))
-        {
-            Button("好", role: .cancel) {}
+        .alert(
+            workspace.t("操作失败"),
+            isPresented: Binding(get: { workspace.error != nil }, set: { if !$0 { workspace.error = nil } })
+        ) {
+            Button(workspace.t("好"), role: .cancel) {}
         } message: {
-            Text(workspace.error ?? "")
+            Text(workspace.t.diagnostic(workspace.error ?? ""))
         }
         .alert(item: $workspace.confirmation) { operation in
             let file = operation == .cycle ? workspace.project?.name : workspace.firmware?.lastPathComponent
             let detail = [Operation.program, .verify, .live, .cycle].contains(operation) ? "\n\(file ?? "")" : ""
-            let run = operation == .program && workspace.afterReset ? "校验通过后将复位运行。" : ""
+            let run = operation == .program && workspace.afterReset ? "\n" + workspace.t("校验通过后将复位运行。") : ""
+            let caution =
+                workspace.experimental && operation != .disconnect
+                ? workspace.t("实验性驱动，尚未实板验证。请核对料号、容量和启动配置，断开执行器电源。") + "\n\n" : ""
+            let action = workspace.t(operation.rawValue)
             return Alert(
-                title: Text(operation.rawValue + "？"),
-                message: Text("\(workspace.device)  ·  \(workspace.adapter)\(detail)\n\n\(operation.warning)\(run)"),
-                primaryButton: .default(Text(operation.rawValue)) { workspace.execute(operation) },
-                secondaryButton: .cancel(Text("取消")))
+                title: Text(workspace.t("%@？", action)),
+                message: Text(
+                    "\(workspace.device)  ·  \(workspace.adapter)\(detail)\n\n\(caution)\(workspace.t(operation.warning))\(run)"
+                ),
+                primaryButton: .default(Text(action)) { workspace.execute(operation) },
+                secondaryButton: .cancel(Text(workspace.t("取消"))))
         }
+        .environment(\.locale, workspace.t.locale)
+        .onReceive(NotificationCenter.default.publisher(for: NSLocale.currentLocaleDidChangeNotification)) { _ in
+            workspace.preferences.refreshSystemLanguage()
+        }
+        .preferredColorScheme(workspace.preferences.theme.scheme)
     }
 }
 
 private struct SidebarItem: View {
+    @Environment(Workspace.self) private var model
     let page: Page
     let selected: Bool
     let action: () -> Void
@@ -222,7 +262,8 @@ private struct SidebarItem: View {
             HStack(spacing: 10) {
                 Image(systemName: page.icon).frame(width: 21).foregroundStyle(
                     selected ? Color.white : Color.accentColor)
-                Text(page.rawValue).foregroundStyle(selected ? Color.white : Color.primary)
+                Text(model.t(page.rawValue)).lineLimit(1).minimumScaleFactor(0.9)
+                    .foregroundStyle(selected ? Color.white : Color.primary)
                 Spacer()
             }.font(.system(size: 14, weight: .medium)).padding(.horizontal, 12).frame(height: 38)
                 .background(
@@ -244,20 +285,20 @@ struct ToolchainSetup: View {
             HStack(spacing: 14) {
                 Image(systemName: "arrow.down.circle.fill").font(.system(size: 38)).foregroundStyle(.blue)
                 VStack(alignment: .leading, spacing: 4) {
-                    Text(cmakeOnly ? "下载 CMake" : "下载 TriCore GCC 工具链").font(.title2.bold())
+                    Text(cmakeOnly ? model.t("下载 CMake") : model.t("下载 TriCore GCC 工具链")).font(.title2.bold())
                     Text("TricoreKit  ·  Apple Silicon").foregroundStyle(.secondary)
                 }
             }
             if !cmakeOnly {
-                Text("AURIX SDK 包含 TriCore GCC 13.4.1、iLLD、OpenOCD、GDB 和 USB 工具，下载约 206 MiB。")
+                Text(model.t("AURIX SDK 包含 TriCore GCC 13.4.1、iLLD、OpenOCD、GDB 和 USB 工具，下载约 206 MiB。"))
             }
-            if missing.contains("cmake") { Text("还需下载 CMake 4.1.2，用于配置和构建工程。") }
-            Label("无需安装 aurix CLI。两者共用已校验的下载缓存。", systemImage: "folder")
+            if missing.contains("cmake") { Text(model.t("还需下载 CMake 4.1.2，用于配置和构建工程。")) }
+            Label(model.t("无需安装 aurix CLI。两者共用已校验的下载缓存。"), systemImage: "folder")
                 .font(.callout).foregroundStyle(.secondary).help("~/Library/Caches/aurix/")
             if model.busy {
                 if let item = model.package {
                     HStack {
-                        Text(item.label).fontWeight(.medium)
+                        Text(model.t(item.label)).fontWeight(.medium).fixedSize()
                         Text(item.detail).lineLimit(1).truncationMode(.middle).foregroundStyle(.secondary)
                     }
                     if let fraction = item.fraction, item.stage == "download" {
@@ -274,20 +315,20 @@ struct ToolchainSetup: View {
                         }
                     }.monospacedDigit().font(.callout).foregroundStyle(.secondary)
                 } else {
-                    ProgressView("正在检查共享缓存…").progressViewStyle(.linear)
+                    ProgressView(model.t("正在检查共享缓存…")).progressViewStyle(.linear)
                 }
             } else {
                 if let error = model.setupError {
-                    Text(error).foregroundStyle(.red).lineLimit(5).textSelection(.enabled)
+                    Text(model.t.diagnostic(error)).foregroundStyle(.red).lineLimit(5).textSelection(.enabled)
                 }
                 HStack {
                     Spacer()
-                    Button("稍后", action: model.deferSetup).glassAction().keyboardShortcut(.cancelAction)
-                    Button(model.setupError == nil ? "下载并准备" : "重试", action: model.setup)
+                    Button(model.t("稍后"), action: model.deferSetup).glassAction().keyboardShortcut(.cancelAction)
+                    Button(model.setupError == nil ? model.t("下载并准备") : model.t("重试"), action: model.setup)
                         .primaryAction().keyboardShortcut(.defaultAction)
                 }
             }
-        }.padding(26).frame(width: 478).fixedSize(horizontal: false, vertical: true)
+        }.padding(26).frame(width: 540).fixedSize(horizontal: false, vertical: true)
     }
 }
 
@@ -296,14 +337,14 @@ struct Footer: View {
     var body: some View {
         HStack(spacing: 10) {
             if let item = model.package {
-                Text(item.label)
+                Text(model.t(item.label)).fixedSize()
                 Text(item.detail).lineLimit(1).truncationMode(.middle)
                 Spacer()
                 ProgressView(value: item.fraction).progressViewStyle(.linear).frame(width: 130)
                 Text(bytes(item.done) + (item.total > 0 ? " / \(bytes(item.total))" : "")).monospacedDigit()
             } else if let job = model.job {
                 ProgressView().controlSize(.small)
-                Text(model.progress?.label ?? job).fontWeight(.medium)
+                Text(model.t(model.progress?.label ?? job)).fontWeight(.medium).lineLimit(1)
                 if let progress = model.progress, progress.total > 0 {
                     ProgressView(value: Double(progress.done), total: Double(progress.total)).frame(width: 130)
                     Text("\(bytes(progress.done)) / \(bytes(progress.total))")
@@ -314,9 +355,9 @@ struct Footer: View {
                 Text(model.started, style: .timer).monospacedDigit().fixedSize()
             } else {
                 StatusDot(
-                    text: model.finished ?? "就绪", color: model.finished?.hasSuffix("失败") == true ? .orange : .green)
+                    text: model.finished, color: model.failed ? .orange : .green)
                 Spacer()
-                Text(model.buildOnly ? "离线开发" : (model.running ? "调试服务运行中" : "调试服务未启动")).foregroundStyle(.secondary)
+                Text(model.running ? model.t("调试服务运行中") : model.t("调试服务未启动")).foregroundStyle(.secondary)
                 if let date = model.updated {
                     Divider().frame(height: 12)
                     Text(date, format: .dateTime.hour().minute().second()).monospacedDigit().foregroundStyle(.secondary)

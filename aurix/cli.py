@@ -4,7 +4,7 @@ import os
 import sys
 from pathlib import Path
 
-from . import core, daemon, install, mcp
+from . import core, daemon, install, mcp, ports
 from .flash import geometry
 from .service import prepare
 from .terminal import Terminal, event, size
@@ -20,7 +20,7 @@ class Parser(argparse.ArgumentParser):
 def parser():
     cli = Parser(
         prog="aurix",
-        description="AURIX development tools. Hardware access on TC264 only. First attach resets the board.",
+        description="AURIX development tools. First attach resets the board. Check experimental profiles with doctor.",
     )
     output = cli.add_mutually_exclusive_group()
     output.add_argument(
@@ -39,7 +39,7 @@ def parser():
     )
     sub = cli.add_subparsers(dest="op", required=True)
     common = argparse.ArgumentParser(add_help=False)
-    common.add_argument("--device", choices=core.DEVICES)
+    common.add_argument("--device", choices=core.DEBUG_DEVICES)
     common.add_argument("--adapter", choices=core.ADAPTERS)
     inspectable = argparse.ArgumentParser(add_help=False)
     inspectable.add_argument("--device", choices=core.MAPS)
@@ -47,6 +47,9 @@ def parser():
     for name in ("list", "doctor", "mcp"):
         sub.add_parser(name)
     sub.add_parser("setup", help="prepare the SDK and CMake without creating a project")
+    sub.add_parser("cache", help="List shared package sizes").add_argument(
+        "--remove", metavar="PACKAGE", help="Remove one named cached package"
+    )
     locate = sub.add_parser(
         "locate", help="resolve a program counter using local ELF symbols"
     )
@@ -56,6 +59,11 @@ def parser():
         "status",
         parents=[inspectable],
         help="USB, capacity and existing session, without attaching",
+    )
+    preempt = sub.add_parser("preempt", help="terminate a confirmed debug port owner")
+    preempt.add_argument("--device", required=True, choices=core.DEBUG_DEVICES)
+    preempt.add_argument(
+        "--owner", required=True, help="daemon.blocker.id from --json status"
     )
     sub.add_parser(
         "capacity", parents=[common], help="check occupied PFlash sectors (halts CPUs)"
@@ -114,7 +122,7 @@ def parser():
                 help="compare on device during dry-run (halts CPUs)",
             )
         if name == "erase":
-            p.add_argument("--bank", choices=["PF0", "PF1"], required=True)
+            p.add_argument("--bank", required=True, help="Bank from flash-map, e.g. PF0 or P01")
             p.add_argument("--sector", type=int, required=True)
         if name == "reset":
             p.add_argument("--halt", action="store_true")
@@ -134,6 +142,10 @@ def dispatch(op, args, progress):
         raise ValueError("--live requires --dry-run")
     if op == "doctor":
         return core.doctor()
+    if op == "cache":
+        if args["remove"] and daemon.manage("status")["running"]:
+            raise RuntimeError("Stop the debug service before clearing the cache")
+        return core.packages.cache_info(args["remove"])
     if op == "locate":
         if not 0 <= args["address"] <= 0xFFFFFFFF:
             raise ValueError("Expected a 32-bit program counter")
@@ -152,15 +164,18 @@ def dispatch(op, args, progress):
     if op == "setup":
         core.packages.prepare(None, progress)
         return core.doctor()
+    if op == "preempt":
+        return ports.preempt(args["device"], args["owner"])
     if op == "status":
         config = prepare(op, args, Path.cwd())
-        selected = core.MAPS[config["device"] or "TC264DA"]
-        if selected.get("reference_only"):
+        name = config["device"] or "TC264DA"
+        selected = core.DEBUG_DEVICES.get(name, core.MAPS[name])
+        if name not in core.DEBUG_DEVICES:
             adapters, status = [], {"running": False}
         else:
             adapters = core.adapters() if core.USB.exists() else []
-            status = daemon.manage(
-                "status", monitor=any(a["usb"] == "058b:0043" for a in adapters)
+            status = ports.status(
+                name, monitor=any(a["usb"] == "058b:0043" for a in adapters)
             )
         return dict(
             device=selected["name"],
@@ -168,6 +183,7 @@ def dispatch(op, args, progress):
             adapters=adapters,
             banks=selected["pflash"],
             reference_only=selected.get("reference_only", False),
+            experimental=selected.get("experimental", False),
             cores=selected.get("cores", []),
             ram=selected.get("ram", {}),
             daemon=status,
@@ -214,6 +230,9 @@ def dispatch(op, args, progress):
 def display(op, data):
     if op in ("probe", "info", "debug"):
         print("AURIX Device Information\n")
+        if data.get("identification") == "family":
+            prefix = "Experimental debug. " if data.get("experimental") else ""
+            print(prefix + "Family match only. PFlash layout is a reference.")
         print(f"Adapter      {data['product']} ({data['adapter']})")
         print(
             f"Transport    {data['transport']}\nSpeed        {data['speed_khz'] / 1000:g} MHz\n"
@@ -245,7 +264,7 @@ def display(op, data):
             )
     elif op in ("status", "capacity"):
         if data.get("reference_only"):
-            print("Offline family reference only")
+            print("Family PFlash reference only")
         print(f"{data['device']}  PFlash {size(sum(b['size'] for b in data['banks']))}")
         for bank in data["banks"]:
             occupied = (
@@ -254,8 +273,11 @@ def display(op, data):
                 else ""
             )
             print(f"{bank['name']:12} {size(bank['size'])}{occupied}")
-        if op == "status" and not data.get("reference_only"):
+        if op == "status":
             display("list", data)
+            blocker = data["daemon"].get("blocker")
+            if blocker:
+                print(f"Port {blocker['port']} busy: {blocker['name']} (PID {blocker['pid']})")
             if data["daemon"].get("monitor_error"):
                 print("Monitor", data["daemon"]["monitor_error"])
             target = data["daemon"].get("target")
@@ -263,7 +285,11 @@ def display(op, data):
                 print(target["device"], target["chip_id"], *target["states"])
     elif op in ("flash", "verify", "backup", "erase"):
         if data.get("reference_only"):
-            print("Offline family reference only. Hardware access disabled.")
+            print("Family reference layout.")
+            if data.get("experimental"):
+                print("Online PFlash operations are experimental.")
+        elif data.get("experimental"):
+            print("Experimental PFlash driver:", data["driver"])
         print(f"{data['device']}  {data['mode']}  {data['image_bytes']} image bytes")
         if "capacity_bytes" in data:
             print(

@@ -4,31 +4,56 @@ import os
 import select
 import subprocess
 import tempfile
+import time
 from pathlib import Path
 
-from .core import ADAPTERS, DEVICES, GDB, OCD, PREFIX, ROOT, adapters, command
+from .core import (
+    ADAPTERS,
+    DEBUG_DEVICES,
+    DEVICES,
+    GDB,
+    OCD,
+    PREFIX,
+    ROOT,
+    adapters,
+    command,
+)
+from .profiles import BASES, PROFILES
+
+GDB_PORT = 3333
 
 
 class Target:
-    def __init__(self, adapter):
+    requested = None
+    profile = None
+    targets = ("tc26x.cpu0", "tc26x.cpu1")
+
+    def __init__(self, adapter, device=None):
         self.adapter = adapter
+        self.requested = device
+        self.profile = PROFILES.get(device)
+        if self.profile:
+            self.targets = self.profile.targets
+            config = ["-c", self.profile.config(DEBUG_DEVICES[device]["pflash"])]
+        else:
+            config = ["-f", ROOT / DEVICES[device or "TC264DA"]["cfg"]]
         profile = ADAPTERS[adapter]
         matches = [a for a in adapters() if a["usb"] == profile["usb"]]
         if len(matches) != 1:
             raise ValueError("Connect exactly one miniWiggler JDS (058b:0043)")
         self.product = matches[0]["name"]
         self.log = tempfile.TemporaryFile()
-        (config,) = {d["cfg"] for d in DEVICES.values()}
         self.proc = subprocess.Popen(
             [
                 OCD,
-                "-f",
-                ROOT / config,
+                *config,
                 "-c",
-                f"adapter speed {profile['khz']}; bindto 127.0.0.1; tcl port pipe; telnet port disabled; gdb port 3333; "
-                "set ::clients 0; foreach t {tc26x.cpu0 tc26x.cpu1} {"
-                "$t configure -event gdb-attach {incr ::clients; halt 1000}; "
-                "$t configure -event gdb-detach {incr ::clients -1}}; init",
+                (
+                    f"adapter speed {profile['khz']}; bindto 127.0.0.1; tcl port pipe; telnet port disabled; gdb port {GDB_PORT}; "
+                    "set ::clients 0; foreach t [target names] {"
+                    "$t configure -event gdb-attach {incr ::clients; halt 1000}; "
+                    "$t configure -event gdb-detach {incr ::clients -1}}; init"
+                ),
             ],
             stdin=subprocess.PIPE,
             stdout=subprocess.PIPE,
@@ -77,18 +102,47 @@ class Target:
         return values
 
     def identify(self):
-        chip = self.words(0xF0036140)[0]
-        found = next(
-            (d for d in DEVICES.values() if int(d["chip_id"], 0) == chip), None
-        )
-        if not found:
-            raise ValueError(f"Unsupported CHIPID {chip:#010x}")
+        profile = self.profile
+        if profile:
+            # Boot ROM may still be populating CHIPID after DAP reset.
+            for attempt in range(40):
+                chip = self.words(profile.chip_address)[0]
+                if profile.matches(chip):
+                    break
+                if chip not in (0, 0xFFFFFFFF) or attempt == 39:
+                    raise ValueError(
+                        f"CHIPID {chip:#010x} does not match {profile.family}"
+                    )
+                time.sleep(0.025)
+            found = dict(
+                DEBUG_DEVICES[self.requested],
+                chip_id=f"{chip:#010x}",
+                revision="unverified",
+                identification="family",
+            )
+            ids = [self.words(base + 0x1FE18)[0] for base in profile.bases]
+            if not all(profile.matches_cpu(cpu) for cpu in ids):
+                raise ValueError(
+                    f"CPU signature mismatch for {profile.family}: {ids!r}"
+                )
+        else:
+            chip = self.words(0xF0036140)[0]
+            found = next(
+                (d for d in DEVICES.values() if int(d["chip_id"], 0) == chip), None
+            )
+            if not found:
+                raise ValueError(f"Unsupported CHIPID {chip:#010x}")
+            ids = [self.words(base + 0x1FE18)[0] for base in BASES[:2]]
+            if any(
+                v & 0xFFFF00 != int(c["signature"], 0)
+                for v, c in zip(ids, found["cores"])
+            ):
+                raise ValueError("CPU signature mismatch")
+        if self.requested and found["name"] != self.requested:
+            raise ValueError("Target mismatch: " + found["name"])
+        if hasattr(self, "device") and self.device["chip_id"] != found["chip_id"]:
+            raise ValueError("CHIPID changed. Restart aurix daemon.")
         self.device = found
-        ids = [self.words(a)[0] for a in (0xF881FE18, 0xF883FE18)]
-        if any(
-            v & 0xFFFF00 != int(c["signature"], 0) for v, c in zip(ids, found["cores"])
-        ):
-            raise ValueError("CPU signature mismatch")
         return dict(
             adapter=self.adapter,
             product=self.product,
@@ -102,16 +156,17 @@ class Target:
     def halt_all(self):
         if self.call("set ::clients") != "0":
             raise RuntimeError("Disconnect GDB before PFlash access")
-        for core in (1, 0):
-            self.call(f"targets tc26x.cpu{core}; halt; wait_halt 3000")
+        for target in reversed(self.targets):
+            self.call(f"targets {target}; halt; wait_halt 3000")
         self.identify()
+
+    def state_list(self):
+        return " ".join(f"[string trim [{target} curstate]]" for target in self.targets)
 
     def snapshot(self):
         # Only for an existing session. No target selection, reset or memory read.
-        states = self.call(
-            "list [string trim [tc26x.cpu0 curstate]] [string trim [tc26x.cpu1 curstate]]"
-        ).split()
-        if len(states) != 2:
+        states = self.call("list " + self.state_list()).split()
+        if len(states) != len(self.targets):
             raise RuntimeError("Incomplete CPU status")
         return dict(
             device=self.device["name"],
@@ -123,11 +178,8 @@ class Target:
         )
 
     def check_stopped(self):
-        if (
-            self.call(
-                "list $::clients [string trim [tc26x.cpu0 curstate]] [string trim [tc26x.cpu1 curstate]]"
-            )
-            != "0 halted halted"
+        if self.call("list $::clients " + self.state_list()) != "0" + " halted" * len(
+            self.targets
         ):
             raise RuntimeError(
                 "GDB connected or target resumed during PFlash operation"
@@ -155,7 +207,7 @@ def debug(t, op, args):
             raise RuntimeError("Incomplete register read. Halt CPU0 first.")
         return registers
     if op in ("info", "probe", "debug"):
-        return dict(gdb="127.0.0.1:3333", **t.identify())
+        return dict(gdb=f"127.0.0.1:{GDB_PORT}", **t.identify())
     if op == "read":
         a, n = args["address"], args["length"]
         if not 0 < n <= 4096 or a < 0 or a + n > 2**32:
@@ -166,27 +218,47 @@ def debug(t, op, args):
         )
         return dict(address=hex(a), data=data[a - start : a - start + n].hex(" "))
     if op == "reset-reason":
+        # IfxSmm_reg(def).h on TC4Dx, IfxScu_reg(def).h on TC2xx/TC3xx.
+        if t.profile and t.profile.generation == "4":
+            status = t.words(0xF0060104)[0]
+            names = [
+                "LVD",
+                "PDCLDRST",
+                "CLDPORST",
+                "PORST",
+                "SYSRST",
+                "APPRST",
+                "DBGRST",
+                "TRRST",
+            ]
+            return {
+                "RSTSTAT": hex(status),
+                "flags": [v for i, v in enumerate(names) if status & 1 << i],
+            }
         status = t.words(0xF0036050)[0]
+        tc3 = t.profile and t.profile.generation == "3"
         bits = {
             0: "ESR0",
             1: "ESR1",
             3: "SMU",
             4: "SW",
-            5: "STM0",
-            6: "STM1",
-            7: "STM2",
+            **{5 + i: f"STM{i}" for i in range(len(t.targets) if tc3 else 3)},
             16: "PORST",
             18: "CB0",
             19: "CB1",
             20: "CB3",
-            23: "EVR13",
+            23: "EVRC" if tc3 else "EVR13",
             24: "EVR33",
             25: "SWD",
+            28: "STBYR",
         }
+        if tc3:
+            bits.update({26: "HSMS", 27: "HSMA", 29: "LBPORST", 30: "LBTERM"})
         return dict(
             RSTSTAT=hex(status), flags=[v for i, v in bits.items() if status & 1 << i]
         )
     if op == "trap":
+        # TC4Dx reads CPU0 HRA, not the hypervisor or guest B register bank.
         dstr, pstr, addr = [t.words(x)[0] for x in (0xF8819010, 0xF8819200, 0xF881901C)]
         return dict(
             DSTR=hex(dstr),
@@ -222,7 +294,7 @@ def debug(t, op, args):
                     "set auto-load off",
                     Path(args["elf"]).resolve(strict=True),
                     "-ex",
-                    "target remote 127.0.0.1:3333",
+                    f"target remote 127.0.0.1:{GDB_PORT}",
                     "-ex",
                     "bt",
                     "-ex",
@@ -238,4 +310,6 @@ def debug(t, op, args):
         "step": "step",
         "reset": "reset halt" if args.get("halt") else "reset run",
     }[op]
-    return dict(command=cmd, output=t.call(cmd), state=t.call("tc26x.cpu0 curstate"))
+    return dict(
+        command=cmd, output=t.call(cmd), state=t.call(f"{t.targets[0]} curstate")
+    )

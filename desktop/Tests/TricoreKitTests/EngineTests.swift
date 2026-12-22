@@ -69,7 +69,7 @@ import Testing
     #expect(status.device == "TC264D")
 }
 
-@Test @MainActor func offlineProjectTargets() async throws {
+@Test @MainActor func familyProjectTargets() async throws {
     let model = Workspace()
     let tools = try await model.engine.run(Tools.self, ["doctor"])
     model.tools = tools
@@ -80,18 +80,20 @@ import Testing
     let image = folder.appending(path: "test.bin")
     try Data(repeating: 1, count: 128).write(to: image)
     for (key, board) in tools.boards {
-        #expect(board.buildOnly == !tools.devices.contains(board.device))
-        guard board.buildOnly else { continue }
+        #expect(tools.devices.contains(board.device))
+        #expect(tools.flashDevices.contains(board.device))
+        guard board.cpu != nil else { continue }
         try JSONEncoder().encode(["board": key]).write(to: folder.appending(path: "aurix.json"))
         model.project = try Project(folder)
         model.device = board.device
         await model.refresh()
         let monitor = try #require(model.monitor)
         #expect(monitor.device == board.device)
-        #expect(model.buildOnly && !model.canConnect)
+        #expect(model.supportsDebug && model.supportsFlash && model.referenceLayout)
+        #expect(model.experimental == (board.device != "TC387"))
+        #expect(!monitor.cores.isEmpty)
+        if board.device == "TC375" { #expect(monitor.cores.count == 3) }
         model.configure(device: "TC264DA", adapter: "seekfree")
-        model.execute(.attach)
-        model.build(run: true)
         #expect(!model.busy && model.device == board.device)
         let report = try await model.engine.run(
             FlashReport.self,

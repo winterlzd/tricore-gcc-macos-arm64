@@ -7,7 +7,7 @@ with Xcode 26, Python 3.11+ for tests and the build dependencies below.
 ```bash
 brew install make texinfo automake autoconf libtool pkgconf
 bash scripts/build-release-tools.sh
-bash scripts/package-clients.sh v1.1.0
+bash scripts/package-clients.sh v1.2.0
 python3 -m unittest discover -s tests
 swift test --package-path desktop
 (cd dist/release && shasum -a 256 -c SHA256SUMS)

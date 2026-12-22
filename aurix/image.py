@@ -84,13 +84,25 @@ def segments(path, address, capacity=END - BASE):
         raise ValueError("Expected ELF, HEX, BIN or S19")
 
 
-def read_image(path, address=None):
+def read_image(path, address=None, device=None):
+    regions = [(BASE, END)]
+    if device:
+        regions = []
+        for bank in device["pflash"]:
+            start = int(bank["base"], 0)
+            if regions and regions[-1][1] == start:
+                start = regions.pop()[0]
+            regions.append((start, int(bank["base"], 0) + bank["size"]))
+    capacity = sum(end - start for start, end in regions)
     pages = {}
-    for addr, data in segments(Path(path), address):
-        if 0x80000000 <= addr < 0x80280000:
+    for addr, data in segments(Path(path), address, capacity):
+        if 0x80000000 <= addr < 0x90000000:
             addr += 0x20000000
-        if addr < BASE or addr + len(data) > END:
-            raise ValueError(f"Outside TC264 PFlash: {addr:#x}")
+        if not any(lo <= addr and addr + len(data) <= hi for lo, hi in regions):
+            raise ValueError(
+                f"Outside {device['name'] if device else 'TC264'} PFlash: {addr:#x}"
+            )
+        data = memoryview(data)
         while data:
             offset = addr % PAGE
             size = min(PAGE - offset, len(data))
@@ -112,7 +124,7 @@ def check_boot(page):
     words = struct.unpack("<8I", page)
     crc = zlib.crc32(struct.pack(">6I", *words[:6]))
     if words[1] >> 16 != 0xB359 or words[6:] != (crc, crc ^ 0xFFFFFFFF):
-        raise ValueError("Invalid TC26B BMHD ID or CRC")
+        raise ValueError("Invalid TC2xx BMHD ID or CRC")
 
 
 def ranges(addresses):
