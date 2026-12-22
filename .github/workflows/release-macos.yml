@@ -1,0 +1,122 @@
+name: TricoreKit and TriCore GCC for Apple Silicon
+
+on:
+  workflow_dispatch:
+    inputs:
+      publish:
+        type: boolean
+        description: Commit the SDK pin, tag main and publish after verification
+        default: false
+  release:
+    types: [published]
+
+permissions:
+  contents: read
+
+env:
+  HOMEBREW_NO_AUTO_UPDATE: '1'
+  HOMEBREW_NO_INSTALL_CLEANUP: '1'
+
+jobs:
+  build:
+    if: github.event_name == 'workflow_dispatch'
+    runs-on: macos-26
+    timeout-minutes: 240
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Select the macOS 26 SDK and native build dependencies
+        run: |
+          test "$(uname -m)" = arm64
+          xcodebuild -version
+          test "$(xcrun --show-sdk-version | cut -d. -f1)" = 26
+          brew install make texinfo automake autoconf libtool pkgconf
+      - name: Compile GCC, binutils, GDB, OpenOCD, USB and their host libraries for macOS 13
+        run: |
+          bash scripts/build-release-tools.sh > "$RUNNER_TEMP/build.log" 2>&1 || {
+            tail -100 "$RUNNER_TEMP/build.log"
+            exit 1
+          }
+      - name: Pin SDK digest and package both clients
+        run: |
+          version=$(/usr/libexec/PlistBuddy -c 'Print CFBundleShortVersionString' desktop/Resources/Info.plist)
+          bash scripts/package-clients.sh "v$version"
+          python3 -m unittest discover -s tests
+          swift test --package-path desktop
+      - uses: actions/upload-artifact@v4
+        with:
+          name: macos-arm64-release
+          path: dist/release/
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 14
+
+  verify:
+    needs: build
+    if: always() && (needs.build.result == 'success' || github.event_name == 'release')
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-15, macos-26]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        if: github.event_name == 'workflow_dispatch'
+        with:
+          name: macos-arm64-release
+          path: dist/release
+      - name: Download published assets
+        if: github.event_name == 'release'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.event.release.tag_name }}
+        run: |
+          gh release download "$TAG" --dir dist/release
+          cmp dist/release/sdk.py aurix/sdk.py
+      - name: Check hashes and compile every target with the packaged CLI
+        run: |
+          (cd dist/release && shasum -a 256 -c SHA256SUMS)
+          if [[ "$GITHUB_EVENT_NAME" == release ]]; then
+            python3 scripts/verify-release.py dist/release --online
+          else
+            python3 scripts/verify-release.py dist/release
+          fi
+      - name: Exercise SwiftUI and the new SDK on macOS 26
+        if: matrix.os == 'macos-26'
+        run: swift test --package-path desktop
+
+  publish:
+    if: inputs.publish && github.ref == 'refs/heads/main'
+    needs: [build, verify]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    concurrency: publish-macos
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: macos-arm64-release
+          path: dist/release
+      - name: Publish the verified files and their matching SDK pin
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          (cd dist/release && sha256sum -c SHA256SUMS)
+          tag=$(python3 -c 'import plistlib; print("v" + plistlib.load(open("desktop/Resources/Info.plist", "rb"))["CFBundleShortVersionString"])')
+          [[ "$tag" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          test -z "$(git ls-remote origin "refs/tags/$tag")"
+          cp dist/release/sdk.py aurix/sdk.py
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git add aurix/sdk.py
+          git diff --cached --quiet || git commit -m "Pin SDK for $tag"
+          git tag "$tag"
+          git push --atomic origin HEAD:refs/heads/main "refs/tags/$tag"
+          gh release create "$tag" --verify-tag --draft --title "$tag" --generate-notes dist/release/*
+          gh release edit "$tag" --draft=false --latest

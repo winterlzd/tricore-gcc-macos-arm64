@@ -57,13 +57,13 @@ def records(text, srec):
         raise ValueError("Missing EOF")
 
 
-def segments(path, address):
+def segments(path, address, capacity=END - BASE):
     ext = path.suffix.lower()
     if ext == ".bin":
         if address is None:
             raise ValueError("BIN requires --address")
-        if path.stat().st_size > END - BASE:
-            raise ValueError("BIN larger than TC264 PFlash")
+        if path.stat().st_size > capacity:
+            raise ValueError("BIN larger than target PFlash")
         yield address, memoryview(path.read_bytes())
         return
     if address is not None:

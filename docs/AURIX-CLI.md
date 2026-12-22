@@ -2,6 +2,8 @@
 
 ## 安装与快速开始
 
+图形界面用户可以直接使用 [TricoreKit](../desktop/README.md)。下面的 CLI 可独立安装，二者使用同一种工程格式、依赖缓存和本机调试服务。
+
 面向 Apple Silicon Mac。准备 Xcode Command Line Tools（提供 `make`）和 Python 3.9+。预编译工具链的最低系统版本见 [README](../README.md)。从仓库根目录执行 `./install.sh`，或直接从 GitHub 安装。
 
 ```bash
@@ -22,15 +24,38 @@ aurix flash --dry-run
 
 首次 `aurix new` 需要联网，下载到 `~/Library/Caches/aurix/`，校验 SHA-256 后供多个工程共享。下载失败时不会创建工程目录，修复网络后可重试。`aurix build` 也会补齐缺失的缓存。缓存齐全后可离线新建和构建。
 
-- [tricore1 SDK](https://github.com/winterlzd/tricore-gcc-macos-arm64/releases/tag/tricore1) 下载约 231 MB，包含 TriCore GCC、TC26B iLLD、OpenOCD、GDB 和 USB 工具。
+- [v1.1.0 SDK](https://github.com/winterlzd/tricore-gcc-macos-arm64/releases/download/v1.1.0/aurix-sdk-macos-arm64.tar.gz) 约 206 MiB，包含 TriCore GCC、TC2xx iLLD、OpenOCD、GDB 和 USB 工具，面向 Apple Silicon 和 macOS 13+。CLI 和 TricoreKit 共用 `sdk-v1.1.0-<SHA256 前 12 位>` 缓存，旧版本缓存可保留。
 - 优先使用 `PATH` 中的 CMake 3.20+，缺少时下载 Kitware CMake 4.1.2。不会修改系统 CMake。
-- `seekfree-tc264` 和 `longqiu-tc264` 分别下载下文所列的逐飞或龙邱源码。只使用 iLLD 时加 `--no-board-library`。
+- 通用工程使用 `aurix new my_project --board tc264`，默认使用 iLLD 和 miniWiggler V3 配置。`seekfree-tc264` 和 `longqiu-tc264` 分别下载下文所列的逐飞或龙邱源码。只使用 iLLD 时加 `--no-board-library`。
+- 单独执行 `aurix setup` 可提前准备 SDK 和 CMake。
 
 执行 `aurix uninstall` 会停止调试服务，删除用户安装目录、依赖缓存、服务令牌、日志和脚本添加的 `PATH` 配置。已有项目、烧录备份、手动指定的库及仓库源码均保留。新开终端即可使用更新后的 `PATH`。
 
 开发 CLI 时也可直接运行仓库的 `bin/aurix`。按 [AURIX 构建说明](AURIX.md) 准备好的本地工具和 iLLD 会优先使用。`scripts/build-aurix.sh all` 包含 CLI 链接和 USB 枚举工具，已有旧版开发环境可运行 `scripts/build-aurix.sh cli`。
 
 所有普通命令支持 `--json`，成功时输出一个对象，失败返回非零并输出 `error`。进度写入 stderr。`aurix.json` 保存板型和板级库选择。无文件参数时 `flash`、`verify` 和调试符号命令默认使用当前目录的 `build/firmware.elf`。
+
+## 工程目标
+
+图形界面的“目标芯片”和 `aurix new --board` 使用同一份模板配置。
+
+| 目标 | `--board` | 编译配置 | 支持范围 |
+| --- | --- | --- | --- |
+| TC264DA、TC264D | `tc264`、`tc264d` | `-mcpu=tc26xx`，TC26B iLLD 双核模板 | 构建、离线分析、在线烧录和调试，实测仅 TC264DA |
+| TC22x、TC23x、TC277、TC297 | `tc22x`、`tc23x`、`tc277`、`tc297` | GCC 对应系列启动文件，TC22A、TC23A、TC27D、TC29B iLLD | 构建与离线分析 |
+| TC364、TC375 | `tc364`、`tc375` | `-mtc162`，自带 CPU0 最小启动代码和链接脚本 | 构建与离线分析 |
+| TC387、TC397、TC4Dx | `tc387`、`tc397`、`tc4dx` | `-mcpu=tc38xx`、`-mcpu=tc39xx`、`-mcpu=tc4DAx`，GCC 启动文件 | 构建与离线分析 |
+
+以 TC375 为例，以下命令会生成 `build/firmware.elf`、`build/firmware.hex` 和链接映射，并分析固件涉及的地址和扇区。
+
+```bash
+aurix new demo375 --board tc375
+cd demo375
+aurix build
+aurix flash --dry-run
+```
+
+离线模板提供 CPU0 计数示例。TC3xx 和 TC4Dx 使用裸机 C。TC364、TC375 共用保守的 2 MiB PF0 和 48 KiB DSPR 链接区域，未配置 UCB、看门狗、中断向量或从核。工作台显示的系列总容量可能大于链接脚本使用的区域。离线分析检查镜像地址范围和重叠，不校验上电启动条件，也不生成擦写计划。移植到具体板卡前需核对料号、内存布局、启动代码与时钟设置。
 
 ## 逐飞 TC264DA 闪灯实测
 
@@ -82,6 +107,14 @@ aurix backup --output ../private-backups
 aurix flash --dry-run --live
 ```
 
+## 容量与终端进度
+
+`aurix status` 只枚举 USB、加载芯片配置并查询已存在的会话，不主动启动服务或连接芯片。未连接时显示所选型号的标称容量。`aurix capacity` 会连接、暂停双核并做硬件空白检查，显示各 Bank 的非空扇区总容量。非空扇区可能只用了几页，这个数字无法直接换算成已写入字节数。
+
+交互式终端默认显示无需输入的进度条。`aurix flash --tui` 强制启用，`aurix flash --no-tui` 输出普通日志。重定向 stderr 或使用 `--json` 时默认关闭动态刷新。扫描按检查过的扇区容量计数，写入以读回通过的字节计数，最终校验按涉及的 32 字节页计数。每个阶段独立计数，进度达到 100% 仅表示该阶段完成。烧录结果包含固件有效数据量、PFlash 容量与计划写入量。
+
+程序接入可使用 `aurix build --events` 或 `aurix flash --events`，stdout 每行一个 JSON 对象。`progress` 是日志文本或包含 `phase`、`done`、`total`、`detail`、`device`、`image_bytes`、`capacity_bytes` 的对象。`total` 为 0 表示没有字节进度。最后一行包含 `result` 或 `error`。`--events`、`--json`、`--tui`、`--no-tui` 互斥。升级后若有旧调试服务，请在操作完成后执行 `aurix daemon stop`。
+
 ## 烧录与备份
 
 下列命令为独立示例。`flash` 默认执行写入，`erase` 会清除指定扇区。在线预演、备份、校验、擦写都会暂停双核并保持暂停。操作时请断开外部 GDB。确认运行安全后用 `aurix reset` 重新启动。
@@ -111,12 +144,14 @@ aurix daemon status
 aurix debug
 aurix reset --halt
 aurix break main
+aurix unbreak main
 aurix continue
 aurix halt
 aurix regs --json
 aurix read 0x70000000 256
 aurix variable motor_speed
 aurix watch motor_speed
+aurix unwatch motor_speed
 aurix step
 aurix backtrace
 aurix trap
@@ -124,6 +159,8 @@ aurix reset-reason
 aurix run
 aurix daemon stop
 ```
+
+`aurix locate 0x80000020 --elf build/firmware.elf` 使用本地调试符号将程序地址解析为函数、文件和行号，无需连接目标。`unbreak` 和 `unwatch` 按符号地址移除硬件断点和写观察点，需使用设置时的 ELF。
 
 `debug` 保持 OpenOCD 常驻，CPU0 GDB 地址为 `127.0.0.1:3333`，可在 VS Code 安装 C/C++ 扩展后选择生成的 `cppdbg` 配置。`debug` 本身不下载程序。`run` 和 `continue` 恢复 CPU0。硬件断点、写观察点和变量读取按 ELF 静态符号解析，可覆盖 `--elf`。`backtrace` 使用批处理 GDB，需独占 CPU0 GDB 连接，展开质量取决于符号和 GDB 支持。`trap` 给出 CPU0 故障寄存器线索，`reset-reason` 解码当前复位标志，初次连接可能改变复位记录。
 
@@ -163,7 +200,7 @@ aurix build --longqiu-driver /path/to/Driver
 
 ## 数据与验证
 
-设备和下载器描述采用 YAML 1.2 的 JSON 子集。`python3 scripts/extract-tc26b.py` 从固定版本 iLLD 提取 RAM、看门狗和 PFlash。`python3 scripts/extract-flash-maps.py` 从本地 TC2x、联网固定版本 TC3x 与 TC4x iLLD 提取参考图。`aurix flash-map --device TC375` 等离线图使用家族配置，具体料号容量可能不同。TC23x、TC277、TC297、TC364、TC375、TC387、TC397 和 TC4Dx 仅用于离线查图，未开放实机连接或编程。
+设备和下载器描述采用 YAML 1.2 的 JSON 子集。`python3 scripts/extract-tc26b.py` 从固定版本 iLLD 提取 RAM、看门狗和 PFlash。`python3 scripts/extract-flash-maps.py` 从本地 TC2x、联网固定版本 TC3x 与 TC4x iLLD 提取参考图。`aurix flash-map --device TC375` 等离线图使用家族配置，具体料号容量可能不同。各型号的工程与硬件支持见[工程目标](#工程目标)。
 
 ```bash
 python3 -m unittest discover -s tests -v

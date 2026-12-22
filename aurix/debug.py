@@ -106,6 +106,22 @@ class Target:
             self.call(f"targets tc26x.cpu{core}; halt; wait_halt 3000")
         self.identify()
 
+    def snapshot(self):
+        # Only for an existing session. No target selection, reset or memory read.
+        states = self.call(
+            "list [string trim [tc26x.cpu0 curstate]] [string trim [tc26x.cpu1 curstate]]"
+        ).split()
+        if len(states) != 2:
+            raise RuntimeError("Incomplete CPU status")
+        return dict(
+            device=self.device["name"],
+            chip_id=self.device["chip_id"],
+            adapter=self.adapter,
+            product=self.product,
+            states=states,
+            speed_khz=ADAPTERS[self.adapter]["khz"],
+        )
+
     def check_stopped(self):
         if (
             self.call(
@@ -180,13 +196,20 @@ def debug(t, op, args):
                 s for s, v in [("data access", dstr), ("instruction fetch", pstr)] if v
             ],
         )
-    if op in ("break", "watch", "variable"):
+    if op in ("break", "watch", "unbreak", "unwatch", "variable"):
         addr, size = symbol(args["elf"], args["symbol"])
         if op == "variable":
             return debug(t, "read", dict(address=addr, length=size))
         if op == "watch" and size not in (1, 2, 4, 8):
             raise ValueError("Expected a 1/2/4/8-byte symbol")
-        t.call(f"bp {addr:#x} 2 hw" if op == "break" else f"wp {addr:#x} {size} w")
+        t.call(
+            {
+                "break": f"bp {addr:#x} 2 hw",
+                "watch": f"wp {addr:#x} {size} w",
+                "unbreak": f"rbp {addr:#x}",
+                "unwatch": f"rwp {addr:#x}",
+            }[op]
+        )
         return dict(symbol=args["symbol"], address=hex(addr))
     if op == "backtrace":
         return dict(

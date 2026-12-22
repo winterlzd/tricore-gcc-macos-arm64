@@ -2,25 +2,27 @@
 set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 SRC="$ROOT/.toolchain-src/tricore-gcc-toolchain"
-PREFIX="$ROOT/tools/tricore"
+PREFIX="${TRICORE_PREFIX:-$ROOT/tools/tricore}"
 BUILD="$ROOT/.toolchain-build"
 JOBS="${JOBS:-$(sysctl -n hw.ncpu 2>/dev/null || echo 4)}"
 BREW_PREFIX="$(brew --prefix)"
 export PATH="$PREFIX/bin:$BREW_PREFIX/opt/make/libexec/gnubin:$PATH"
-HOST_GCC_MAJOR="$(brew list --versions gcc | head -n 1 | awk '{split($2, version, "."); print version[1]}')"
+if [[ -z ${HOST_CC:-} || -z ${HOST_CXX:-} ]]; then
+    HOST_GCC_MAJOR="$(brew list --versions gcc | head -n 1 | awk '{split($2, version, "."); print version[1]}')"
+fi
 export CC="${HOST_CC:-$BREW_PREFIX/bin/gcc-$HOST_GCC_MAJOR}"
 export CXX="${HOST_CXX:-$BREW_PREFIX/bin/g++-$HOST_GCC_MAJOR}"
 # Older configure tests and libcody require these exact host language dialects.
-export CFLAGS="-O2 -std=gnu11"
-export CXXFLAGS="-O2 -std=gnu++11"
+export CFLAGS="${HOST_CFLAGS:--O2 -std=gnu11}"
+export CXXFLAGS="${HOST_CXXFLAGS:--O2 -std=gnu++11}"
+export LDFLAGS="-Wl,-headerpad_max_install_names"
 MAKE="$BREW_PREFIX/bin/gmake"
 mkdir -p "$BUILD" "$PREFIX"
 bash "$ROOT/scripts/apply-toolchain-patches.sh"
 common=(--target=tricore-elf --prefix="$PREFIX" --disable-nls
-        --disable-werror --with-gmp="$BREW_PREFIX/opt/gmp"
-        --with-mpfr="$BREW_PREFIX/opt/mpfr" --with-mpc="$BREW_PREFIX/opt/libmpc"
-        --with-isl="$BREW_PREFIX/opt/isl")
-if [[ ! -f "$BUILD/binutils.done" ]]; then
+        --disable-werror --without-zstd --with-system-zlib --with-gmp="${HOST_LIBS:-$BREW_PREFIX/opt/gmp}"
+        --with-mpfr="${HOST_LIBS:-$BREW_PREFIX/opt/mpfr}" --with-mpc="${HOST_LIBS:-$BREW_PREFIX/opt/libmpc}")
+if [[ ${1:-all} != host-gcc && ! -f "$BUILD/binutils.done" ]]; then
     echo "Building native arm64 binutils"
     mkdir -p "$BUILD/binutils"
     cd "$BUILD/binutils"
@@ -30,10 +32,20 @@ if [[ ! -f "$BUILD/binutils.done" ]]; then
     "$MAKE" MAKEINFO=true install-binutils install-gas install-ld
     touch "$BUILD/binutils.done"
 fi
-gcc_options=("${common[@]}" --enable-languages=c,c++ --disable-bootstrap
+if [[ ${1:-all} == binutils ]]; then exit 0; fi
+gcc_options=("${common[@]}" --with-isl="${HOST_LIBS:-$BREW_PREFIX/opt/isl}" --enable-languages=c,c++ --disable-bootstrap
              --with-newlib --disable-shared --disable-threads --disable-libssp
              --disable-libsanitizer --disable-libquadmath --disable-libgomp
              --disable-libvtv --with-pkgversion=macOS-TriCore-local)
+if [[ ${1:-all} == host-gcc ]]; then
+    # Rebuild the host compiler when matching bare-metal target libraries exist.
+    mkdir -p "$BUILD/host-gcc"
+    cd "$BUILD/host-gcc"
+    "$SRC/tricore-gcc/configure" "${gcc_options[@]}"
+    "$MAKE" -j"$JOBS" MAKEINFO=true all-gcc
+    "$MAKE" MAKEINFO=true install-gcc
+    exit 0
+fi
 if [[ ! -f "$BUILD/gcc-stage1.done" ]]; then
     echo "Building native arm64 GCC stage 1"
     mkdir -p "$BUILD/gcc-stage1"

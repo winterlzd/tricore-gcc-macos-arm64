@@ -1,0 +1,17 @@
+{
+  "name": "TC22x",
+  "family": "TC22A",
+  "reference_only": true,
+  "verified": false,
+  "source": "src/TC22A/BaseSw/iLLD/TC22A/Tricore/_Impl/IfxFlash_cfg.c",
+  "pflash": [
+    {
+      "name": "PF0",
+      "base": "0xa0000000",
+      "size": 1048576,
+      "logical_runs": [[8, 16384], [8, 32768], [4, 65536], [3, 131072]],
+      "sectors": 23,
+      "physical_runs": [[2, 524288]]
+    }
+  ]
+}

@@ -11,11 +11,15 @@ import subprocess
 parser = argparse.ArgumentParser(description='Copy a macOS TriCore toolchain and bundle non-system host dylibs.')
 parser.add_argument('toolchain', type=Path)
 parser.add_argument('output', type=Path)
+parser.add_argument('--aurix', action='store_true', help='Bundle the auxiliary USB, OpenOCD and GDB tools')
+parser.add_argument('--max-minos', help='Reject host binaries requiring a newer macOS version')
 args = parser.parse_args()
 SOURCE = args.toolchain.resolve()
 DEST = args.output.resolve()
-if not (SOURCE / 'bin/tricore-elf-gcc').is_file():
-    raise SystemExit('Input does not contain bin/tricore-elf-gcc')
+required = ['bin/aurix-usb', 'direct/bin/openocd', 'bin/tricore-elf-gdb'] if args.aurix else ['bin/tricore-elf-gcc']
+for name in required:
+    if not (SOURCE / name).is_file():
+        raise SystemExit('Missing input: ' + name)
 SYSTEM_PREFIXES = ('/usr/lib/', '/System/Library/')
 MAGICS = {b'\xcf\xfa\xed\xfe', b'\xce\xfa\xed\xfe', b'\xfe\xed\xfa\xcf',
           b'\xfe\xed\xfa\xce', b'\xca\xfe\xba\xbe', b'\xbe\xba\xfe\xca'}
@@ -82,19 +86,19 @@ for original in external.values():
 changed = []
 for path in hosts + libraries:
     deps = dependencies(path)
-    args = ['install_name_tool']
+    edits = ['install_name_tool']
     if path in libraries:
-        args.extend(['-id', '@loader_path/' + path.name])
+        edits.extend(['-id', '@loader_path/' + path.name])
     for dep in deps:
         if dep in external:
             # A dylib's own LC_ID_DYLIB is handled by -id.
             if path in libraries and Path(dep).name == path.name:
                 continue
             relative = os.path.relpath(runtime / Path(dep).name, path.parent)
-            args.extend(['-change', dep, '@loader_path/' + relative])
-    if len(args) > 1:
-        args.append(str(path))
-        run(*args)
+            edits.extend(['-change', dep, '@loader_path/' + relative])
+    if len(edits) > 1:
+        edits.append(str(path))
+        run(*edits)
         run('codesign', '--force', '--sign', '-', str(path))
         run('codesign', '--verify', '--strict', str(path))
         changed.append(str(path.relative_to(DEST)))
@@ -115,6 +119,13 @@ for path in macho_files(DEST):
     versions = [line.strip() for line in build
                 if line.strip().startswith(('minos ', 'version '))]
     minimum_versions[str(path.relative_to(DEST))] = versions
+    if args.max_minos:
+        minos = [v.split()[1] for v in versions if v.startswith('minos ')]
+        if not minos or any(tuple(map(int, v.split('.')[:2])) > tuple(map(int, args.max_minos.split('.'))) for v in minos):
+            raise RuntimeError(f'Unexpected deployment target for {path}: {minos}')
+        if run('lipo', '-archs', str(path)).strip() != 'arm64':
+            raise RuntimeError(f'Expected an arm64 host binary: {path}')
+        run('codesign', '--verify', '--strict', str(path))
     audited.append({'path': str(path.relative_to(DEST)), 'sha256': sha(path),
                     'dependencies': deps})
 
@@ -133,6 +144,13 @@ for dep, original in external.items():
                 shutil.copy2(candidate, license_dir / candidate.name)
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
+if args.aurix:
+    if not audited:
+        raise RuntimeError('No macOS host binaries found')
+    (DEST / 'HOST-MANIFEST.json').write_text(json.dumps({
+        'macho_files': audited, 'minimum_macos_load_commands': minimum_versions
+    }, indent=2) + '\n')
+    raise SystemExit(0)
 for rel_src, rel_dst in [
     ('scripts/env.sh', 'env.sh'),
     ('scripts/verify-portable.py', 'verify-portable.py'),
@@ -193,7 +211,7 @@ manifest = {
     'format': 1, 'host': 'macOS arm64', 'macos_build_version': macos_version,
     'minimum_macos_versions': minos_values, 'gcc_version': '13.4.1',
     'target': 'tricore-elf', 'changed_host_tools': changed or previous.get('changed_host_tools', []),
-    'bundled_sources': [{'original': str(p), 'real_path': str(p.resolve()),
+    'bundled_sources': [{'original': p.name, 'real_path': p.resolve().name,
                          'original_sha256': sha(p)} for p in external.values()] or previous.get('bundled_sources', []),
     'minimum_macos_load_commands': minimum_versions,
     'macho_files': audited,

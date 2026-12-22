@@ -9,9 +9,24 @@ source patches and relocation checks.
 
 **2026-12-21 实板验证通过**：在 Apple Silicon Mac 上完成了英飞凌 AURIX TC264DA 的工程创建、交叉编译、USB 烧录和上板运行。逐飞核心板的 LED 持续闪烁，全程使用 macOS。[查看实测记录与复现步骤](docs/AURIX-CLI.md#逐飞-tc264da-闪灯实测) · [闪灯源码](examples/tc264/seekfree-blink.c)
 
+## 选择 TricoreKit 或 aurix CLI
+
+[下载 TricoreKit v1.1.0](https://github.com/winterlzd/tricore-gcc-macos-arm64/releases/download/v1.1.0/TricoreKit-macos-arm64.zip) · [独立 CLI](https://github.com/winterlzd/tricore-gcc-macos-arm64/releases/download/v1.1.0/aurix-cli.tar.gz) · [工具链与校验文件](https://github.com/winterlzd/tricore-gcc-macos-arm64/releases/tag/v1.1.0)
+
+两种入口可以独立使用。原生 [TricoreKit](desktop/README.md) 提供工作台、工程管理、编译构建、固件烧录和调试。应用内置后端，首次启动即可从窗口准备工具链，无需安装命令行入口。已有工程可以直接打开。
+
+新建工程可选 TC2xx、TC3xx、TC4xx 共 11 个型号或系列。全部支持本地构建和离线镜像分析。在线烧录与调试限 TC264DA、TC264D，具体编译参数和支持范围见[工程模板](docs/AURIX-CLI.md#工程目标)。
+
+```bash
+./desktop/build-app.sh
+open desktop/dist/TricoreKit.app
+```
+
+习惯终端的用户可以只安装下面的 CLI。`aurix status` 显示目标配置、PFlash 容量和已有连接，烧录时终端自动显示分阶段进度条。
+
 ## 一键安装 aurix CLI
 
-在装有 Xcode Command Line Tools 和 Python 3.9+ 的 Apple Silicon Mac 上，打开终端运行以下命令即可安装，无需克隆仓库或使用 `sudo`。
+在装有 Xcode Command Line Tools 和 Python 3.9+ 的 Apple Silicon Mac（macOS 13 或更新版本）上，打开终端运行以下命令即可安装，无需克隆仓库或使用 `sudo`。
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/winterlzd/tricore-gcc-macos-arm64/main/install.sh | bash
@@ -25,7 +40,7 @@ curl -fsSL https://raw.githubusercontent.com/winterlzd/tricore-gcc-macos-arm64/m
 | --- | --- |
 | 编译器 | TriCore GCC / G++ 13.4.1，目标 `tricore-elf` |
 | 宿主机 | Apple Silicon / arm64 |
-| 系统要求 | 二进制加载命令标记最低 macOS 27.0；实际验证 macOS 27.0.1 |
+| 系统要求 | TricoreKit 需要 macOS 26+。aurix CLI、GCC 和 SDK 以 macOS 13.0 为最低部署目标 |
 | 已验证目标 | `-mcpu=tc26xx`，使用 TC1.6.1 目标运行库 |
 | C++ 运行库 | 本次构建安装默认 ABI 和 `tc161`；其他 ABI 的 C++ 库不承诺可用 |
 | 目标库 | Newlib、libgcc、libstdc++，具体文件保存在 `tools/tricore/` |
@@ -34,7 +49,7 @@ curl -fsSL https://raw.githubusercontent.com/winterlzd/tricore-gcc-macos-arm64/m
 | 未包含 | QEMU、Infineon TAS Server |
 
 直接使用预编译工具链不需要 Homebrew。CMake、Ninja 等工程构建系统按项目需要单独提供。
-更早版本 macOS 需要重新构建并验证；本发行包没有修改二进制的最低系统要求。
+v1.1.0 重新编译了 macOS 宿主程序及依赖，逐个检查了 arm64 架构、最低系统版本、动态库路径和临时签名。发布前本地测试系统为 macOS 27.3.1，尚未在 macOS 13 实机验证。GUI 与 CLI 均使用 [v1.1.0 SDK](https://github.com/winterlzd/tricore-gcc-macos-arm64/releases/download/v1.1.0/aurix-sdk-macos-arm64.tar.gz)，按版本和 SHA-256 区分缓存。
 
 ## 快速使用
 

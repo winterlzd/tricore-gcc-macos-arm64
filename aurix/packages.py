@@ -1,4 +1,4 @@
-"""Pinned macOS SDK and TC264 project dependencies."""
+"""Pinned macOS SDK and AURIX project dependencies."""
 
 import fcntl
 import hashlib
@@ -10,11 +10,14 @@ import tempfile
 from pathlib import Path
 
 from .install import CACHE
+from .sdk import SDK_SHA, SDK_VERSION
 
 ROOT = Path(__file__).resolve().parents[1]
-SDK = CACHE / "sdk-tricore1"
-SDK_URL = "https://github.com/winterlzd/tricore-gcc-macos-arm64/releases/download/tricore1/aurix-sdk-macos-arm64.tar.gz"
-SDK_SHA = "c9a0e53abd04362a4be3923d0427bfa549dda895f6a0be17c5f074fa718d4903"
+SDK = CACHE / f"sdk-{SDK_VERSION}-{SDK_SHA[:12]}"
+SDK_URL = (
+    "https://github.com/winterlzd/tricore-gcc-macos-arm64/releases/download/"
+    f"{SDK_VERSION}/aurix-sdk-macos-arm64.tar.gz"
+)
 SDK_COMPONENTS = {
     "tools/tricore": (
         "bin/tricore-elf-gcc",
@@ -24,9 +27,13 @@ SDK_COMPONENTS = {
     "tools/aurix/bin/tricore-elf-gdb": ("",),
     "tools/aurix/bin/aurix-usb": ("",),
     "tools/aurix/direct/bin/openocd": ("",),
-    "build/illd": (
-        "src/TC26B/BaseSw/iLLD/TC26B/Tricore/Port/Std/IfxPort.c",
-        "examples/BaseFramework_TC26B/0_Src/AppSw/CpuGeneric/Config/Ifx_Cfg.h",
+    "build/illd": tuple(
+        path
+        for family in ("TC22A", "TC23A", "TC26B", "TC27D", "TC29B")
+        for path in (
+            f"src/{family}/BaseSw/iLLD/{family}/Tricore/Port/Std/IfxPort.c",
+            f"examples/BaseFramework_{family}/0_Src/AppSw/CpuGeneric/Config/Ifx_Cfg.h",
+        )
     ),
 }
 SDK_FILES = [

@@ -2,13 +2,13 @@
 set -euo pipefail
 root=$(cd "$(dirname "$0")/.." && pwd)
 cd "$root"
-prefix="$root/tools/aurix"
+prefix="${AURIX_PREFIX:-$root/tools/aurix}"
 jobs=${JOBS:-$(sysctl -n hw.ncpu)}
 mkdir -p build
 
 cli() {
     mkdir -p "$prefix/bin"
-    ln -sfn ../../../bin/aurix "$prefix/bin/aurix"
+    if [[ -z ${AURIX_PREFIX:-} ]]; then ln -sfn ../../../bin/aurix "$prefix/bin/aurix"; fi
     cc -Wall -O2 "$root/scripts/aurix-usb.c" $(pkg-config --cflags --libs libusb-1.0) \
         -o "$prefix/bin/aurix-usb"
 }
@@ -60,7 +60,7 @@ build_ocd() (
 direct() {
     checkout build/ocd-direct openocd be5be49cab9639e55b19dacdd4e7310c84cbda02 \
         https://review.openocd.org/openocd refs/changes/02/10102/5
-    build_ocd build/ocd-direct openocd-miniwiggler-tc26x.patch "$prefix/direct" --enable-miniwiggler
+    build_ocd build/ocd-direct openocd-miniwiggler-tc26x.patch "$prefix/direct" --enable-miniwiggler --without-capstone
 }
 
 openocd() (
@@ -76,8 +76,8 @@ gdb() (
     ../gdb-src/configure --prefix="$prefix" --target=tricore-elf \
         --disable-binutils --disable-ld --disable-gas --disable-sim --disable-gprof \
         --disable-werror --disable-nls --without-python --without-guile \
-        --with-expat --with-system-zlib --with-gmp="$(brew --prefix gmp)" \
-        --with-mpfr="$(brew --prefix mpfr)" CXXFLAGS='-O1 -g0'
+        --without-zstd --with-expat --with-system-zlib --with-gmp="${HOST_LIBS:-$(brew --prefix gmp)}" \
+        --with-mpfr="${HOST_LIBS:-$(brew --prefix mpfr)}" CXXFLAGS='-O1 -g0'
     gmake -j"$jobs" all-gdb
     gmake install-gdb
 )

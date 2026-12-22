@@ -1,15 +1,22 @@
+import io
 import json
+import os
 import plistlib
 import struct
 import subprocess
 import tempfile
+import threading
 import unittest
+from contextlib import redirect_stdout
+from http.server import ThreadingHTTPServer
 from pathlib import Path
-from unittest.mock import call, patch
+from unittest.mock import Mock, call, patch
 
-from aurix import core, flash, mcp
+from aurix import cli, core, daemon, flash, mcp
 from aurix.core import DEVICES, ROOT
 from aurix.image import BASE, END, read_image
+from aurix.service import Session
+from aurix.terminal import Terminal
 
 DEVICE = DEVICES["TC264DA"]
 PF1 = 0xA0100000
@@ -155,6 +162,136 @@ class Tests(unittest.TestCase):
         reads = [call(PF1 + offset, 256) for offset in range(0, 16384, 1024)]
         self.assertEqual(words.call_args_list, reads * 2)
 
+    @patch.dict(os.environ, COLUMNS="80")
+    def test_flash_progress_counts_only_verified_chunks(self):
+        events = []
+        target = FakeTarget()
+        result = flash.transaction(target, DEVICE, "flash", self.args, events.append)
+        self.assertEqual(result["capacity_bytes"], END - BASE)
+        self.assertEqual(result["write_bytes"], 256)
+        self.assertEqual(result["image_bytes"], 5)
+        for phase, total in [
+            ("scan", 16384),
+            ("rescan", 16384),
+            ("write", 256),
+            ("verify", 64),
+        ]:
+            samples = [e for e in events if e["phase"] == phase]
+            self.assertEqual(samples[0]["done"], 0)
+            self.assertEqual(samples[-1]["done"], total)
+            self.assertEqual(samples[-1]["total"], total)
+        output = io.StringIO()
+        renderer = Terminal("tui", output)
+        for event in events:
+            renderer(event)
+        renderer.finish()
+        self.assertIn("PFlash 2.5 MiB", output.getvalue())
+        self.assertIn("\rWrite     100%", output.getvalue())
+        self.assertIn("\rVerify    100%", output.getvalue())
+        self.assertIn("/s", output.getvalue())
+        output = io.StringIO()
+        plain = Terminal("plain", output)
+        for event in events:
+            plain(event)
+        self.assertNotIn("\r", output.getvalue())
+        events.clear()
+        flash.transaction(target, DEVICE, "flash", self.args, events.append)
+        self.assertNotIn("write", [e["phase"] for e in events])
+
+    def test_failed_readback_never_reports_write_complete(self):
+        events = []
+        target = FakeTarget()
+        target.gap = PF1 + 32
+        with self.assertRaisesRegex(RuntimeError, "ECC"):
+            flash.transaction(target, DEVICE, "flash", self.args, events.append)
+        self.assertEqual(events[-1]["phase"], "write")
+        self.assertEqual(events[-1]["done"], 0)
+
+    def test_capacity_uses_logical_sector_geometry(self):
+        target = FakeTarget()
+        with patch.object(flash, "nonblank", side_effect=[{0, 8}, {24}]):
+            banks = flash.capacity(target)["banks"]
+        self.assertEqual([b["occupied_bytes"] for b in banks], [49152, 262144])
+        self.assertFalse(target.writes)
+
+    def test_events_and_status(self):
+        result = subprocess.check_output(
+            [
+                ROOT / "bin/aurix",
+                "--events",
+                "flash",
+                self.file,
+                "--dry-run",
+                "--address",
+                "0xA0100000",
+            ]
+        )
+        data = json.loads(result)["result"]
+        self.assertEqual(data["mode"], "offline")
+        self.assertEqual(data["capacity_bytes"], END - BASE)
+        with (
+            patch("aurix.cli.daemon.manage", return_value={"running": False}) as manage,
+            patch("aurix.cli.daemon.execute") as execute,
+        ):
+            data = cli.dispatch("status", {"device": "TC264D"}, self.fail)
+        manage.assert_called_once()
+        self.assertEqual(manage.call_args.args[0], "status")
+        execute.assert_not_called()
+        self.assertEqual(data["device"], "TC264D")
+
+    def test_daemon_event_stream_and_read_only_monitor(self):
+        target = FakeTarget()
+        target.proc = Mock()
+        target.proc.poll.return_value = None
+        target.adapter = "miniwiggler-v3"
+        target.snapshot = Mock(return_value={"states": ["running", "halted"]})
+        token = self.folder / "token"
+        token.write_text("test-token")
+        with ThreadingHTTPServer(("127.0.0.1", 0), daemon.Handler) as server:
+            server.auth = b"Bearer test-token"
+            server.session = Session()
+            server.session.target = target
+            server.stopping = False
+            server.lock = threading.Lock()
+            thread = threading.Thread(
+                target=server.serve_forever, kwargs={"poll_interval": 0.01}
+            )
+            thread.start()
+            try:
+                with (
+                    patch.object(daemon, "PORT", server.server_port),
+                    patch.object(daemon, "TOKEN", token),
+                ):
+                    with server.lock:
+                        self.assertTrue(daemon.manage("status", monitor=True)["busy"])
+                    target.snapshot.assert_not_called()
+                    status = daemon.manage("status", monitor=True)
+                    self.assertEqual(status["target"]["states"], ["running", "halted"])
+                    self.assertFalse(target.writes)
+                    args = [
+                        "aurix",
+                        "flash",
+                        str(self.file),
+                        "--address",
+                        hex(PF1 + 31),
+                        "--output",
+                        str(self.folder),
+                        "--events",
+                    ]
+                    output = io.StringIO()
+                    with redirect_stdout(output), patch("sys.argv", args):
+                        cli.main()
+                    events = [
+                        json.loads(line) for line in output.getvalue().splitlines()
+                    ]
+                    self.assertTrue(events[-1]["result"]["verified"])
+                    self.assertEqual(events[-2]["progress"]["phase"], "verify")
+                    self.assertEqual(events[-2]["progress"]["done"], 64)
+                    self.assertEqual(target.data[31:36], b"HELLO")
+            finally:
+                server.shutdown()
+                thread.join()
+
     def test_verify_sparse_mask_and_failure(self):
         target = FakeTarget(bytearray(b"X" * 16384))
         target.gap = PF1 + 1056
@@ -167,7 +304,9 @@ class Tests(unittest.TestCase):
             [call(PF1, 256), call(PF1 + 1024, 8), call(PF1 + 1088, 8)],
         )
         target.data[1023] = 0
-        with self.assertRaisesRegex(ValueError, f"Verify failed at page {PF1 + 992:#x}"):
+        with self.assertRaisesRegex(
+            ValueError, f"Verify failed at page {PF1 + 992:#x}"
+        ):
             flash.verify(target, pages)
         target.gap = PF1 + 32
         with self.assertRaisesRegex(RuntimeError, "ECC"):

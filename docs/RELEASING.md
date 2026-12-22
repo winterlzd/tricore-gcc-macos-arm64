@@ -1,23 +1,37 @@
-# Preparing a public release
+# Releasing TricoreKit and aurix
 
-1. Commit repository-owned documentation, scripts/configuration, patches, exact
-   version lock, third-party notices, license texts, source checksum list and recipes.
-   Large toolchain/source archives are excluded by `.gitignore`.
-2. Retain a matching source set for every binary release. Upload all five `sources/`
-   archives, `sources/SHA256SUMS.txt`, and a source-materials package containing this
-   repository's build scripts, packaging script, GCC patches, license texts and recipes.
-3. Package `tools/tricore/` as a binary archive with its license directory, notices,
-   README, environment helper, manifest and verification script. Do not include
-   recovery backups, `.git`, `.DS_Store`, raw build directories or board project files.
-4. Include `sources.lock.json`, archive SHA-256 checksums and current validation
-   results. Regenerate hashes/validation if any binary is changed.
-5. State Apple Silicon and minimum macOS 27.0, GCC version, tested tc26xx ABI,
-   installed C++ ABIs, and that physical second-Mac/board testing was not performed.
-6. Attach binary and corresponding source materials to the same GitHub Release,
-   with clear README download instructions. The automatically generated GitHub
-   repository source ZIP does not include the ignored third-party source assets.
+Update the bundle versions in `desktop/Resources/Info.plist` and check the
+source revisions and download hashes. Use a clean checkout on Apple Silicon
+with Xcode 26, Python 3.11+ for tests and the build dependencies below.
 
-GitHub documentation: https://docs.github.com/en/repositories/releasing-projects-on-github/about-releases
-GNU corresponding source FAQ: https://www.gnu.org/licenses/gpl-faq.en.html#DistributeExtendedBinary
+```bash
+brew install make texinfo automake autoconf libtool pkgconf
+bash scripts/build-release-tools.sh
+bash scripts/package-clients.sh v1.1.0
+python3 -m unittest discover -s tests
+swift test --package-path desktop
+(cd dist/release && shasum -a 256 -c SHA256SUMS)
+python3 scripts/verify-release.py dist/release
+```
 
-This local preparation does not create a GitHub repository, upload assets or publish a release.
+The SDK is packaged first. `package-clients.sh` writes its exact SHA-256 and
+version into `aurix/sdk.py` before assembling both clients. Keep that file in
+the release commit. Rebuilding the SDK requires repackaging both clients.
+The verifier installs the archived CLI in a temporary home, supplies the SDK
+from disk, downloads CMake, builds the generic boards and compares ELF and HEX
+analysis against the application backend. It never programs a board.
+
+Run [release-macos.yml](../.github/workflows/release-macos.yml) manually to
+build on macOS 26, verify on macOS 15 and 26 and retain the release files for
+14 days. The default run only uploads an Actions artifact. Selecting `publish`
+on `main` also commits the generated SDK pin, pushes main and a new version tag
+atomically, uploads all files to a draft and publishes it. It needs write access
+to main. Existing tags and divergent remote branches stop the push.
+
+For a local release, tag the matching commit, upload all of `dist/release/`
+including [the source materials](../sources/README.md) to a draft and verify
+the uploaded checksums before publication. GitHub's repository archive contains
+the packaging scripts, build patches and license texts. A release published
+outside Actions triggers download verification with `--online` on both runners.
+Document the deployment targets, tested operating systems, ad-hoc signature,
+supported ABIs and hardware coverage in the release notes.

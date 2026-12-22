@@ -10,6 +10,7 @@ from tempfile import TemporaryDirectory
 root = Path(__file__).resolve().parents[1]
 revision = "0ac35954997fc5045f25f477c29c169bd4dd23da"
 families = {
+    "TC22x": "TC22A",
     "TC23x": "TC23A",
     "TC277": "TC27D",
     "TC297": "TC29B",

@@ -114,6 +114,8 @@ def doctor():
         tools={k: str(p) if p and Path(p).exists() else None for k, p in paths.items()},
         adapters=adapters() if USB.exists() else [],
         devices=sorted(DEVICES),
+        boards=BOARDS,
+        profiles=ADAPTERS,
         offline_maps=sorted(MAPS),
     )
 
@@ -131,6 +133,18 @@ def new(path, board, progress=lambda msg: None, board_library=True):
     (path / "aurix.json").write_text(
         json.dumps({"board": board, "library": library}, indent=2) + "\n"
     )
+    (path / ".gitignore").write_text("build/\n")
+    result = {**config, "project": str(path), "board": board, "library": library}
+    if config["device"] not in DEVICES:
+        # Keep the CPU selection in the project for standalone CMake builds too.
+        (path / "target.cmake").write_text(
+            f'set(TRICORE_CPU "{config["cpu"]}" CACHE STRING "TriCore CPU")\n'
+            f'set(AURIX_DEVICE "{config["device"]}")\n'
+            f'set(ILLD_DEVICE "{config.get("illd", "")}")\n'
+        )
+        if config["cpu"] == "tc162":
+            shutil.copytree(ROOT / "templates/tc162", path, dirs_exist_ok=True)
+        return result
     (path / ".vscode").mkdir()
     launch = dict(
         name="AURIX CPU0 (aurix debug)",
@@ -147,11 +161,10 @@ def new(path, board, progress=lambda msg: None, board_library=True):
     (path / ".vscode/launch.json").write_text(
         json.dumps(dict(version="0.2.0", configurations=[launch]), indent=2) + "\n"
     )
-    (path / ".gitignore").write_text("build/\n")
-    return {**config, "project": str(path), "board": board, "library": library}
+    return result
 
 
-def build(seekfree=None, longqiu=None, progress=lambda msg: None):
+def build(seekfree=None, longqiu=None, progress=lambda msg: None, stream=False):
     project = Path("aurix.json")
     library = (
         load(project).get("library")
@@ -169,21 +182,37 @@ def build(seekfree=None, longqiu=None, progress=lambda msg: None):
             f"-DSEEKFREE_ROOT={seekfree.resolve(strict=True) if seekfree else ''}",
             f"-DLONGQIU_DRIVER={longqiu.resolve(strict=True) if longqiu else ''}",
         ]
-    command(
-        [
-            cmake,
-            "-S",
-            ".",
-            "-B",
-            "build",
-            f"-DCMAKE_TOOLCHAIN_FILE={ROOT}/cmake/tricore-toolchain.cmake",
-            f"-DTRICORE_TOOLCHAIN_ROOT={TRICORE}",
-            f"-DILLD_ROOT={ILLD}",
-            *options,
-        ]
-    )
-    log = command([cmake, "--build", "build", "--parallel", "6"])
+    configure = [
+        cmake,
+        "-S",
+        ".",
+        "-B",
+        "build",
+        f"-DCMAKE_TOOLCHAIN_FILE={ROOT}/cmake/tricore-toolchain.cmake",
+        f"-DTRICORE_TOOLCHAIN_ROOT={TRICORE}",
+        f"-DILLD_ROOT={ILLD}",
+        *options,
+    ]
+    compile_args = [cmake, "--build", "build", "--parallel", "6"]
+    if stream:
+        for args in (configure, compile_args):
+            tail = []
+            with subprocess.Popen(
+                args,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.STDOUT,
+                text=True,
+                errors="replace",
+            ) as process:
+                for line in process.stdout:
+                    progress(line.rstrip())
+                    tail = tail[-4:] + [line.rstrip()]
+            if process.returncode:
+                raise RuntimeError(f"CMake exited with {process.returncode}")
+    else:
+        command(configure)
+        tail = command(compile_args).splitlines()[-5:]
     return dict(
         elf=str(Path("build/firmware.elf").resolve(strict=True)),
-        log=log.splitlines()[-5:],
+        log=tail,
     )

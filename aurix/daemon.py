@@ -80,6 +80,7 @@ class Handler(BaseHTTPRequestHandler):
             if op == "status":
                 result = dict(
                     running=True,
+                    protocol=2,
                     pid=os.getpid(),
                     attached=bool(server.session.target),
                     busy=server.lock.locked(),
@@ -87,6 +88,23 @@ class Handler(BaseHTTPRequestHandler):
                     token_file=str(TOKEN),
                     project=str(Path.cwd()),
                 )
+                if (body.get("args") or {}).get("monitor") and server.lock.acquire(
+                    blocking=False
+                ):
+                    try:
+                        target = server.session.target
+                        if (
+                            target
+                            and target.proc.poll() is None
+                            and not server.stopping
+                        ):
+                            try:
+                                result["target"] = target.snapshot()
+                            except (OSError, RuntimeError) as exc:
+                                # Keep the service reachable for an explicit disconnect.
+                                result["monitor_error"] = str(exc)
+                    finally:
+                        server.lock.release()
             elif not server.lock.acquire(blocking=False):
                 raise RuntimeError("Device busy")
             else:
@@ -123,7 +141,9 @@ def serve():
 def request(op, args=None, progress=lambda msg: None):
     if not TOKEN.exists():
         raise ConnectionRefusedError("Daemon token missing")
-    client = http.client.HTTPConnection(HOST, PORT, timeout=3600)
+    client = http.client.HTTPConnection(
+        HOST, PORT, timeout=6 if op == "status" else 3600
+    )
     try:
         client.request(
             "POST",
@@ -147,9 +167,9 @@ def request(op, args=None, progress=lambda msg: None):
         client.close()
 
 
-def manage(action):
+def manage(action, monitor=False):
     try:
-        return request("stop" if action == "stop" else "status")
+        return request("stop" if action == "stop" else "status", {"monitor": monitor})
     except ConnectionRefusedError:
         if action != "start":
             return dict(running=False)

@@ -1,30 +1,13 @@
 # Corresponding source assets
 
-This directory contains the source materials for the current portable binaries:
+The [v1.1.0 release](https://github.com/winterlzd/tricore-gcc-macos-arm64/releases/tag/v1.1.0)
+ships `*-source.tar.gz` archives of the pinned upstream Git trees for GCC,
+binutils, Newlib, GDB, OpenOCD and Jim Tcl. Local changes are distributed in
+`patches/` at the release tag. The SDK contains TC2x iLLD source and its license.
+GMP, MPFR, MPC, ISL and libusb source archives are also attached to the release.
+Download the release assets together and run `shasum -a 256 -c SHA256SUMS`.
 
-| File | Contents |
-| --- | --- |
-| `tricore-toolchain-source.tar.gz` | Actual GCC, binutils and Newlib component trees, including applied GCC patches; Git administration data and caches excluded |
-| `gmp-6.3.0.tar.xz` | GMP upstream source |
-| `mpfr-4.2.2.tar.xz` | MPFR upstream source |
-| `mpc-1.4.1.tar.xz` | MPC upstream source |
-| `isl-0.28.tar.xz` | ISL upstream source |
-| `homebrew-formulas/` | Exact formula files captured from the installed Homebrew bottles |
-| `SHA256SUMS.txt` | SHA-256 checksums for the five source archives |
-
-Git checkouts omit large archives. Obtain all five source assets from the same
-release as the binary package and put them in this directory. The files are present
-in the locally prepared distribution. Source URLs and pinned revisions are in
-`../sources.lock.json`; local GCC modifications are in `../patches/`.
-
-Verify downloads:
-
-```bash
-cd sources
-shasum -a 256 -c SHA256SUMS.txt
-```
-
-Binary recipients need access to these source materials, the license texts,
-build/packaging scripts and patches. Keep them available for every release in which
-the corresponding binaries are available. A checksum manifest or upstream homepage
-alone does not supply the modified toolchain source.
+Revisions, source URLs and library hashes are recorded in `../sources.lock.json`
+and `../scripts/build-aurix.sh`. See [the build instructions](../docs/BUILDING.md).
+`SHA256SUMS.txt` covers the earlier combined toolchain archive and four math
+libraries. The Homebrew recipes document the earlier distribution.

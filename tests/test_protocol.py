@@ -6,14 +6,22 @@ import threading
 import unittest
 from http.server import ThreadingHTTPServer
 from pathlib import Path
+from unittest.mock import Mock, patch
 
 from aurix import daemon
 from aurix.core import DEVICES, MAPS, ROOT
-from aurix.debug import Target
+from aurix.debug import Target, debug
 from aurix.service import Session
 
 
 class ProtocolTests(unittest.TestCase):
+    def test_remove_debug_points(self):
+        target = Mock()
+        with patch("aurix.debug.symbol", return_value=(0x70000020, 4)):
+            for op, expected in [("unbreak", "rbp"), ("unwatch", "rwp")]:
+                debug(target, op, {"elf": "test.elf", "symbol": "flag"})
+                target.call.assert_called_with(f"{expected} 0x70000020")
+
     def test_http(self):
         with ThreadingHTTPServer(("127.0.0.1", 0), daemon.Handler) as server:
             server.auth = b"Bearer test"

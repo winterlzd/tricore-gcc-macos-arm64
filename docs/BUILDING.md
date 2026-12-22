@@ -2,12 +2,14 @@
 
 ## Current build provenance
 
-The installed compiler was built from the component commits in `sources.lock.json`
-with the two GCC patches in `patches/`. `sources/tricore-toolchain-source.tar.gz`
-contains the actual component trees with those patches already applied.
-The host libraries were obtained from Homebrew bottles: GMP 6.3.0, MPFR 4.2.2,
-MPC 1.4.1 and ISL 0.28. Their source tarballs and exact installed recipes are included.
-The packaged host-library machine code was not rebuilt during documentation cleanup.
+For the v1.1.0 SDK use [the release build](RELEASING.md). Apple Clang builds
+GCC, binutils, OpenOCD, Jim Tcl, GDB, aurix-usb, GMP, MPFR, MPC, ISL and libusb
+from source with `MACOSX_DEPLOYMENT_TARGET=13.0`. The GCC sources receive the
+two patches in `patches/`. `stage-target-runtime.py` verifies the previous
+13.4.1 archive and extracts only TriCore target headers, OS sources and runtime
+libraries (Newlib, libgcc, libstdc++). These run on the target chip. The host
+executables and plugins are rebuilt. To rebuild the target libraries too,
+use the full bootstrap below in a separate clean checkout.
 
 ## Toolchain build
 
@@ -21,8 +23,8 @@ bash scripts/build-toolchain.sh
 ```
 
 `fetch-sources.sh` verifies and unpacks the supplied toolchain source archive into
-`.toolchain-src/`. Download the source assets listed in `sources/README.md` first
-when starting from a Git-only checkout. It does not fetch iLLD or a board project.
+`.toolchain-src/` if available. Otherwise it fetches the locked upstream commits
+directly. It does not fetch iLLD or a board project.
 `apply-toolchain-patches.sh` is idempotent for the already-patched source archive.
 
 Build stages are binutils, GCC stage 1, Newlib, GCC stage 2/libgcc, then C++ libraries
@@ -39,18 +41,11 @@ JOBS=4 HOST_CC=/path/to/gcc HOST_CXX=/path/to/g++   bash scripts/build-toolchain
 
 Build markers are kept in `.toolchain-build/`. Use a fresh build directory when
 changing source, compiler versions, deployment target or configure options.
-The existing build script is included as provenance; a complete new toolchain build
-was not performed during this documentation/cleanup pass.
 
 ## Host library source
 
-Verify `sources/SHA256SUMS.txt`, then unpack the four library tarballs into a
-separate build directory. The copied Homebrew recipes specify source URLs, hashes,
-configure flags and any regeneration steps used by their package definitions.
-For example, the GMP recipe regenerates configure with autoreconf and enables
-`--enable-cxx --with-pic`; MPC uses explicit GMP/MPFR prefixes; ISL uses system GMP.
-Homebrew bottle build infrastructure may add compiler/deployment flags; exact
-byte-for-byte reconstruction of those bottles is not asserted here.
+`scripts/build-host-libs.sh` downloads and verifies the five library archives
+using `sources.lock.json` and installs them in `.toolchain-build/host`.
 
 Use an isolated prefix for rebuilt libraries, then ensure the new compiler loads
 those versions before packaging. Replacing library binaries changes manifest hashes;
@@ -74,7 +69,8 @@ build scripts, patches and the matching source download assets as described in R
 
 ## Minimum macOS version
 
-The current binaries carry `minos 27.0` and were tested on macOS 27.0.1.
-Supporting an earlier OS requires a suitable SDK/deployment target for both
-the toolchain host programs and all bundled libraries, followed by tests on that OS.
-Changing a load-command version alone is not a compatibility validation.
+The SDK packaging step checks the arm64 architecture, signatures and `minos`
+of every Mach-O file in the compiler and debugger packages. The maximum
+permitted deployment target is macOS 13.0. The SwiftUI application targets
+macOS 26.0. The local release was exercised on macOS 27.3.1. Compatibility on
+macOS 13 still needs a runtime test there.

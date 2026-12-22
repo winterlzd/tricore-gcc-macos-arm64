@@ -30,7 +30,7 @@
       ],
       "sha256": "a3c2b80201b89e68616f4ad30bc66aee4927c3ce50e33929ca819d5c43538898",
       "archive": "gmp-6.3.0.tar.xz",
-      "origin": "Homebrew bottle; copied dylibs then changed install names and ad-hoc signatures"
+      "origin": "Built from source for macOS 13 arm64"
     },
     {
       "name": "mpfr",
@@ -41,7 +41,7 @@
       ],
       "sha256": "b67ba0383ef7e8a8563734e2e889ef5ec3c3b898a01d00fa0a6869ad81c6ce01",
       "archive": "mpfr-4.2.2.tar.xz",
-      "origin": "Homebrew bottle; copied dylibs then changed install names and ad-hoc signatures"
+      "origin": "Built from source for macOS 13 arm64"
     },
     {
       "name": "libmpc",
@@ -52,7 +52,7 @@
       ],
       "sha256": "91204cd32f164bd3b7c992d4a6a8ce6519511aadab30f78b6982d0bf8d73e931",
       "archive": "mpc-1.4.1.tar.xz",
-      "origin": "Homebrew bottle; copied dylibs then changed install names and ad-hoc signatures"
+      "origin": "Built from source for macOS 13 arm64"
     },
     {
       "name": "isl",
@@ -61,9 +61,21 @@
       "mirrors": [],
       "sha256": "3dc31b8e1b18329e42d5dfbf84dd55e15c59b61569a2ab246f61497d9592f727",
       "archive": "isl-0.28.tar.xz",
-      "origin": "Homebrew bottle; copied dylibs then changed install names and ad-hoc signatures"
+      "origin": "Built from source for macOS 13 arm64"
     }
   ],
+  "usb_library": {
+    "name": "libusb",
+    "archive": "libusb-1.0.29.tar.bz2",
+    "url": "https://github.com/libusb/libusb/releases/download/v1.0.29/libusb-1.0.29.tar.bz2",
+    "sha256": "5977fc950f8d1395ccea9bd48c06b3f808fd3c2c961b44b0c2e6e29fc3a70a85"
+  },
+  "sdk_sources": {
+    "tricore-oss/binutils-gdb": "5be93fa1511e15b63741144daa06984006982a9f",
+    "review.openocd.org/openocd": "be5be49cab9639e55b19dacdd4e7310c84cbda02",
+    "msteveb/jimtcl": "d5243a25c488dfe751ef218828f13516e04ea2ba",
+    "Infineon/illd_release_tc2x": "a37c851ac3e41eaf47df807dadd58acfb93d3bd6"
+  },
   "toolchain_source_archive": {
     "path": "sources/tricore-toolchain-source.tar.gz",
     "source_state": "GCC patches applied, matching the source used for the existing build",

@@ -56,14 +56,16 @@ as project-owned MIT code. The source archive contains the three component trees
   paths and modified images were ad-hoc signed. The packaging script is included.
 - GCC build options and the default/tc161 C++ multilib installation procedure
   are recorded in `scripts/build-toolchain.sh`.
-- GDB, QEMU and Infineon iLLD are not shipped by this distribution. Source trees
-  may contain upstream code for additional targets/tools; only the documented
-  binaries were built. Such source files retain their own original grants.
+- The separate AURIX SDK includes the direct OpenOCD build, Jim Tcl, GDB,
+  Infineon TC2x iLLD (including source and IfxLicense.txt) and libusb 1.0.29
+  (LGPL-2.1-or-later, see tools/aurix/licenses/libusb/COPYING). QEMU and the
+  TAS server are excluded. No Homebrew binaries are required for the SDK.
 
 ## Corresponding source and rebuilding
 
-The `sources/` archives, exact version lock, GCC patches, build scripts,
-Homebrew recipes and portable packaging script accompany the current binaries.
+Release assets include upstream source archives. The matching repository tag
+provides the exact version lock, GCC and OpenOCD patches, build scripts,
+historical Homebrew recipes and portable packaging script.
 Preserve these files and make them available alongside binary downloads.
 Full upstream source-file notices are preserved in the source archives.
 The GNU license copies in `licenses/` are verbatim originals, not paraphrases.
