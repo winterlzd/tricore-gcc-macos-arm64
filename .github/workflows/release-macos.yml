@@ -3,6 +3,10 @@ name: TricoreKit and TriCore GCC for Apple Silicon
 on:
   workflow_dispatch:
     inputs:
+      verify_published:
+        type: boolean
+        description: Test the pinned public release without rebuilding the SDK
+        default: false
       publish:
         type: boolean
         description: Commit the SDK pin, tag main and publish after verification
@@ -19,7 +23,7 @@ env:
 
 jobs:
   build:
-    if: github.event_name == 'workflow_dispatch'
+    if: github.event_name == 'workflow_dispatch' && !inputs.verify_published
     runs-on: macos-26
     timeout-minutes: 240
     steps:
@@ -54,7 +58,7 @@ jobs:
 
   verify:
     needs: build
-    if: always() && (needs.build.result == 'success' || github.event_name == 'release')
+    if: always() && (needs.build.result == 'success' || github.event_name == 'release' || inputs.verify_published)
     strategy:
       fail-fast: false
       matrix:
@@ -66,32 +70,37 @@ jobs:
         with:
           persist-credentials: false
       - uses: actions/download-artifact@v4
-        if: github.event_name == 'workflow_dispatch'
+        if: needs.build.result == 'success'
         with:
           name: macos-arm64-release
           path: dist/release
       - name: Download published assets
-        if: github.event_name == 'release'
+        if: github.event_name == 'release' || inputs.verify_published
         env:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ github.event.release.tag_name }}
         run: |
+          if [[ -z "$TAG" ]]; then
+            TAG=v$(/usr/libexec/PlistBuddy -c 'Print CFBundleShortVersionString' desktop/Resources/Info.plist)
+          fi
           gh release download "$TAG" --dir dist/release
           cmp dist/release/sdk.py aurix/sdk.py
       - name: Check hashes and compile every target with the packaged CLI
         run: |
           (cd dist/release && shasum -a 256 -c SHA256SUMS)
-          if [[ "$GITHUB_EVENT_NAME" == release ]]; then
+          if [[ "$GITHUB_EVENT_NAME" == release || '${{ inputs.verify_published }}' == true ]]; then
             python3 scripts/verify-release.py dist/release --online
           else
             python3 scripts/verify-release.py dist/release
           fi
       - name: Exercise SwiftUI and the new SDK on macOS 26
         if: matrix.os == 'macos-26'
-        run: swift test --package-path desktop
+        run: |
+          ./desktop/build-app.sh
+          TRICOREKIT_SNAPSHOTS="$RUNNER_TEMP/pages" swift test --package-path desktop
 
   publish:
-    if: inputs.publish && github.ref == 'refs/heads/main'
+    if: inputs.publish && !inputs.verify_published && github.ref == 'refs/heads/main'
     needs: [build, verify]
     runs-on: ubuntu-latest
     permissions:

@@ -109,9 +109,11 @@ struct ProcessorArt: View {
                 layer.rotate(by: .degrees(Double(side * 90)))
                 for i in -9...9 {
                     let y = CGFloat(i) * 6.3
-                    let x = CGFloat(104 + ((i + 11) * 13 + side * 7) % 44)
+                    let bend: Int = (i + 11) * 13 + side * 7
+                    let x = CGFloat(104 + bend % 44)
                     let offset = y * 0.8
-                    let stop = x + abs(offset) + CGFloat(25 + ((i + 12) * 31) % 110)
+                    let length: Int = 25 + ((i + 12) * 31) % 110
+                    let stop = x + abs(offset) + CGFloat(length)
                     var trace = Path()
                     trace.move(to: CGPoint(x: 78, y: y))
                     trace.addLine(to: CGPoint(x: x, y: y))

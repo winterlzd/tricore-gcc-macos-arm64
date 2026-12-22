@@ -3,6 +3,7 @@
 import argparse
 import json
 import os
+import platform
 from pathlib import Path
 import subprocess
 import tempfile
@@ -58,6 +59,15 @@ exec /usr/bin/curl "$@"
         raise RuntimeError(f"Missing or inconsistent tools: {tools}")
     run(tools["gdb"], "--version")
     run(tools["openocd"], "-c", "adapter driver miniwiggler; version; shutdown")
+    if os.environ.get("GITHUB_ACTIONS") and int(platform.mac_ver()[0].split(".")[0]) >= 26:
+        with subprocess.Popen([app / "Contents/MacOS/TricoreKit"], cwd=root, env=env) as gui:
+            try:
+                status = gui.wait(timeout=8)
+            except subprocess.TimeoutExpired:
+                gui.terminate()
+                print("Packaged TricoreKit launched on", platform.mac_ver()[0], flush=True)
+            else:
+                raise RuntimeError(f"TricoreKit exited at startup with status {status}")
     for board in sorted((cli / "boards").glob("tc*.yaml")):
         project = root / ("工程 " + board.stem)
         invoke(installed, "new", project, "--board", board.stem)

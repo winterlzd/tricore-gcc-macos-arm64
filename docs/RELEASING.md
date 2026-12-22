@@ -33,5 +33,7 @@ including [the source materials](../sources/README.md) to a draft and verify
 the uploaded checksums before publication. GitHub's repository archive contains
 the packaging scripts, build patches and license texts. A release published
 outside Actions triggers download verification with `--online` on both runners.
+The `verify_published` input repeats those checks against the version in the app
+plist, launches the published app on macOS 26 and skips building a new toolchain.
 Document the deployment targets, tested operating systems, ad-hoc signature,
 supported ABIs and hardware coverage in the release notes.
