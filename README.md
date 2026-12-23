@@ -1,5 +1,7 @@
 # TriCore GCC for macOS Apple Silicon
 
+**简体中文** · [English](README.en.md) · [日本語](README.ja.md)
+
 Native arm64 TriCore GCC builds for macOS, with bundled host libraries,
 source patches and relocation checks.
 
