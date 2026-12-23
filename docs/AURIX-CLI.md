@@ -28,7 +28,7 @@ TricoreKit 和 `aurix build` 默认按逻辑 CPU 数量并行编译，无法检�
 
 下载的文件经 SHA-256 校验后保存在 `~/Library/Caches/aurix/`，多个工程和 TricoreKit 共用。若 TricoreKit 已准备好依赖，CLI 会直接复用。下载失败时不会创建工程目录，修复网络后可重试。缓存齐全后可离线新建和构建。
 
-- [v1.2.0 SDK](https://github.com/winterlzd/tricore-gcc-macos-arm64/releases/download/v1.2.0/aurix-sdk-macos-arm64.tar.gz) 约 206 MiB，包含 TriCore GCC、TC2xx iLLD、OpenOCD、GDB 和 USB 工具，面向 Apple Silicon 和 macOS 13+。CLI 和 TricoreKit 共用 `sdk-v1.2.0-<SHA256 前 12 位>` 缓存，旧版本缓存可保留。
+- [v1.2.1 SDK](https://github.com/winterlzd/tricore-gcc-macos-arm64/releases/download/v1.2.1/aurix-sdk-macos-arm64.tar.gz) 约 206 MiB，包含 TriCore GCC、TC2xx iLLD、OpenOCD、GDB 和 USB 工具，面向 Apple Silicon 和 macOS 13+。CLI 和 TricoreKit 共用 `sdk-v1.2.1-<SHA256 前 12 位>` 缓存，旧版本缓存可保留。
 - 优先使用 `PATH` 中的 CMake 3.20+，缺少时下载 Kitware CMake 4.1.2。不会修改系统 CMake。
 - 通用工程使用 `aurix new my_project --board tc264`，默认使用 iLLD 和 miniWiggler V3 配置。`seekfree-tc264` 和 `longqiu-tc264` 分别下载下文所列的逐飞或龙邱源码。只使用 iLLD 时加 `--no-board-library`。
 - 单独执行 `aurix setup` 可提前准备 SDK 和 CMake。

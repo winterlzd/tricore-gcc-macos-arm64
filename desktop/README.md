@@ -4,7 +4,7 @@
 
 ## 运行
 
-在 macOS 26 或更新版本上，[下载 TricoreKit v1.2.0](https://github.com/winterlzd/tricore-gcc-macos-arm64/releases/download/v1.2.0/TricoreKit-macos-arm64.zip) 并解压，将 `TricoreKit.app` 移到“应用程序”后打开。可先查看[功能截图](../README.md#tricorekit-功能预览)。从源码构建时，在仓库根目录执行以下命令。
+在 macOS 26 或更新版本上，[下载 TricoreKit v1.2.1](https://github.com/winterlzd/tricore-gcc-macos-arm64/releases/download/v1.2.1/TricoreKit-macos-arm64.zip) 并解压，将 `TricoreKit.app` 移到“应用程序”后打开。可先查看[功能截图](../README.md#tricorekit-功能预览)。从源码构建时，在仓库根目录执行以下命令。
 
 ```bash
 ./desktop/build-app.sh

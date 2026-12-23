@@ -11,7 +11,7 @@ source patches and relocation checks.
 
 ## 选择 TricoreKit 或 aurix CLI
 
-[下载 TricoreKit v1.2.0](https://github.com/winterlzd/tricore-gcc-macos-arm64/releases/download/v1.2.0/TricoreKit-macos-arm64.zip) · [独立 CLI](https://github.com/winterlzd/tricore-gcc-macos-arm64/releases/download/v1.2.0/aurix-cli.tar.gz) · [工具链与校验文件](https://github.com/winterlzd/tricore-gcc-macos-arm64/releases/tag/v1.2.0)
+[下载 TricoreKit v1.2.1](https://github.com/winterlzd/tricore-gcc-macos-arm64/releases/download/v1.2.1/TricoreKit-macos-arm64.zip) · [独立 CLI](https://github.com/winterlzd/tricore-gcc-macos-arm64/releases/download/v1.2.1/aurix-cli.tar.gz) · [工具链与校验文件](https://github.com/winterlzd/tricore-gcc-macos-arm64/releases/tag/v1.2.1)
 
 [TricoreKit](desktop/README.md) 是 macOS 26+ 原生桌面应用。解压后打开应用，首次启动时选择“下载并准备”即可安装工具链。按 `⌘N` 新建工程，或用 `⌘O` 打开已有工程。习惯终端的用户可以[单独安装 aurix CLI](#一键安装-aurix-cli)。两者共用工程、依赖缓存和本机调试服务。
 
@@ -56,7 +56,7 @@ curl -fsSL https://raw.githubusercontent.com/winterlzd/tricore-gcc-macos-arm64/m
 | 未包含 | QEMU、Infineon TAS Server |
 
 直接使用预编译工具链不需要 Homebrew。CMake、Ninja 等工程构建系统按项目需要单独提供。
-GUI 与 CLI 共用 [v1.2.0 SDK](https://github.com/winterlzd/tricore-gcc-macos-arm64/releases/download/v1.2.0/aurix-sdk-macos-arm64.tar.gz)，按版本和 SHA-256 区分缓存。新版 OpenOCD 修复了 TC22x、TC364 的 PFlash 布局检查和逐扇区空白检查。升级前请先结束当前任务并停止旧调试服务。发布前本地测试系统为 macOS 27.3.1，尚未在 macOS 13 实机验证。
+GUI 与 CLI 共用 [v1.2.1 SDK](https://github.com/winterlzd/tricore-gcc-macos-arm64/releases/download/v1.2.1/aurix-sdk-macos-arm64.tar.gz)，按版本和 SHA-256 区分缓存。新版 OpenOCD 修复了 TC22x、TC364 的 PFlash 布局检查和逐扇区空白检查。升级前请先结束当前任务并停止旧调试服务。发布前本地测试系统为 macOS 27.3.1，尚未在 macOS 13 实机验证。
 
 ## 快速使用
 
