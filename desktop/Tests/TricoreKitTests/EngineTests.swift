@@ -79,7 +79,7 @@ import Testing
     model.watches = ["gain"]
     model.watchValues = ["gain": "1.5"]
     model.debugText = "CPU0"
-    model.selectCore(1)
+    model.debugCore = 1
     #expect(model.debugCore == 1 && model.registers.isEmpty && model.changedRegisters.isEmpty)
     #expect(model.watches == ["gain"] && model.watchValues.isEmpty && model.debugText.isEmpty)
     let decoder = JSONDecoder()

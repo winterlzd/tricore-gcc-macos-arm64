@@ -12,6 +12,7 @@ struct DebugView: View {
     @ViewState private var peripheral = "ASCLIN0_FRAMECON"
 
     var body: some View {
+        @Bindable var model = model
         VStack(alignment: .leading, spacing: 16) {
             HStack {
                 Heading("\(model.device) · \(model.adapter)", "cpu")
@@ -45,7 +46,7 @@ struct DebugView: View {
             }
         }.panel()
         HStack(spacing: 10) {
-            Picker(model.t("调试核"), selection: Binding(get: { model.debugCore }, set: model.selectCore)) {
+            Picker(model.t("调试核"), selection: $model.debugCore) {
                 ForEach(0..<max(1, model.monitor?.cores.count ?? 0), id: \.self) { Text("CPU\($0)").tag($0) }
             }.labelsHidden().fixedSize()
             Button(model.t("暂停"), systemImage: "pause.fill") { model.debug("暂停", ["halt"]) }

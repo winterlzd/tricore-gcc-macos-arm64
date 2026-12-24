@@ -143,7 +143,9 @@ final class Workspace {
     var debugELF: URL? {
         didSet { if debugELF != oldValue { watchValues = [:]; assembly = "" } }
     }
-    var debugCore = 0
+    var debugCore = 0 {
+        didSet { clearDebugSnapshot() }
+    }
     var watches: [String] = []
     var watchValues: [String: String] = [:]
     var assembly = ""
@@ -255,11 +257,10 @@ final class Workspace {
 
     private func clearTarget() {
         occupancy = nil
-        selectCore(0)
+        debugCore = 0
     }
 
-    func selectCore(_ index: Int) {
-        debugCore = index
+    private func clearDebugSnapshot() {
         watchValues = [:]
         registers = [:]
         changedRegisters = []
@@ -550,7 +551,7 @@ final class Workspace {
             case .reset, .resetHalt:
                 let args = operation == .resetHalt ? ["reset", "--halt"] : ["reset"]
                 let result = try await self.engine.run(DebugResult.self, args + self.targetArgs, in: self.project?.root)
-                self.selectCore(self.debugCore)
+                self.clearDebugSnapshot()
                 self.debugText = result.text
             default: try await self.flash(operation)
             }
