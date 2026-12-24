@@ -75,7 +75,7 @@ struct Dashboard: View {
                     if model.experimental, !model.attached, let board = model.board {
                         Heading(model.t("构建目标"), "cpu")
                         Metric(model.t("编译器参数"), board.compiler)
-                        Metric(model.t("开发环境"), model.t(board.driver))
+                        Metric(model.t("开发环境"), model.driver)
                         Text(model.t("在线调试和烧录尚未实板验证。请按具体料号核对容量和启动配置。"))
                             .foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
                     } else {

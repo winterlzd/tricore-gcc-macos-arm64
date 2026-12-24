@@ -4,6 +4,7 @@ import plistlib
 import shutil
 import subprocess
 from pathlib import Path
+from string import Template
 
 from . import packages
 from .install import APP, CACHE
@@ -30,6 +31,7 @@ def profiles(folder):
 
 ADAPTERS = profiles("adapters")
 BOARDS = profiles("boards")
+EXAMPLES = ("blink", "gpio", "uart", "stm", "pwm", "adc", "can", "multicore")
 DEVICES = {}  # Exact CHIPID profiles with a PFlash driver
 MAPS = {}
 for path in (ROOT / "devices").glob("*/*.yaml"):
@@ -117,6 +119,11 @@ def adapters():
     return result
 
 
+def examples(board):
+    single = len(DEBUG_DEVICES[board["device"]]["cores"]) == 1
+    return [e for e in EXAMPLES if e != "multicore" or not single]
+
+
 def doctor():
     paths = dict(
         openocd=OCD,
@@ -124,6 +131,7 @@ def doctor():
         gdb=GDB,
         gcc=PREFIX + "gcc",
         objcopy=PREFIX + "objcopy",
+        objdump=PREFIX + "objdump",
         nm=PREFIX + "nm",
         cmake=packages.cmake(),
         illd=ILLD / "src/TC26B",
@@ -136,13 +144,37 @@ def doctor():
         experimental_devices=sorted(
             name for name, device in DEBUG_DEVICES.items() if device.get("experimental")
         ),
-        boards=BOARDS,
+        boards={key: dict(board, examples=examples(board)) for key, board in BOARDS.items()},
         profiles=ADAPTERS,
         offline_maps=sorted(MAPS),
     )
 
 
-def new(path, board, progress=lambda msg: None, board_library=True):
+def create_example(path, board, config, example):
+    device = config["device"]
+    generation = device[2]
+    family = config.get("illd") or ("TC26B" if generation == "2" else MAPS[device]["family"])
+    source = ROOT / "templates/examples"
+    shutil.copytree(source / "common", path)
+    shutil.copyfile(source / (example + ".c"), path / "main.c")
+    (path / "target.cmake").write_text(
+        f'set(TRICORE_CPU "{config.get("cpu", "tc26xx")}" CACHE STRING "TriCore CPU")\n'
+        f'set(AURIX_DEVICE "{device}")\nset(ILLD_DEVICE "{family}")\n'
+        f'set(GENERATION {generation})\nset(EXAMPLE {example})\n'
+        f'set(XTAL_HZ {config.get("xtal_hz", 25000000 if generation == "4" else 20000000)})\n'
+        f'set(PIN_PACKAGE "{config.get("pin_package", "")}")\n'
+    )
+    uart = config.get("uart", {"index": 0, "tx": "P14.0", "rx": "P14.1", "select": 0, "alt": 2})
+    pins = {"led": config.get("led", "P20.9"), "button": config.get("button", "P02.0"),
+            "tx": uart["tx"], "rx": uart["rx"]}
+    values = dict(board=board, **uart)
+    for name, pin in pins.items():
+        values[name + "_port"], values[name + "_pin"] = pin.split(".")
+    header = path / "board.h"
+    header.write_text(Template(header.read_text()).substitute(values))
+
+
+def new(path, board, progress=lambda msg: None, board_library=True, example=None):
     if path.exists() or path.is_symlink():
         raise FileExistsError(f"Project already exists: {path}")
     path = path.resolve()
@@ -150,14 +182,20 @@ def new(path, board, progress=lambda msg: None, board_library=True):
         raise ValueError("Create projects outside the aurix installation and cache")
     config = BOARDS[board]
     library = config.get("library") if board_library else None
-    packages.prepare(library, progress)
-    shutil.copytree(ROOT / "templates" / config["template"], path)
-    (path / "aurix.json").write_text(
-        json.dumps({"board": board, "library": library}, indent=2) + "\n"
-    )
+    metadata = {"board": board, "library": library}
+    if example is not None:
+        if example not in examples(config):
+            raise ValueError(f"Unsupported example {example} for {board}: {', '.join(examples(config))}")
+        metadata["example"] = example
+        packages.prepare(library, progress, config["device"][2])
+        create_example(path, board, config, example)
+    else:
+        packages.prepare(library, progress)
+        shutil.copytree(ROOT / "templates" / config["template"], path)
+    (path / "aurix.json").write_text(json.dumps(metadata, indent=2) + "\n")
     (path / ".gitignore").write_text("build/\n")
-    result = {**config, "project": str(path), "board": board, "library": library}
-    if config["device"] not in DEVICES:
+    result = {**config, "project": str(path), **metadata}
+    if not example and config["device"] not in DEVICES:
         # Keep the CPU selection in the project for standalone CMake builds too.
         (path / "target.cmake").write_text(
             f'set(TRICORE_CPU "{config["cpu"]}" CACHE STRING "TriCore CPU")\n'
@@ -189,12 +227,11 @@ def new(path, board, progress=lambda msg: None, board_library=True):
 
 def build(seekfree=None, longqiu=None, progress=lambda msg: None, stream=False):
     project = Path("aurix.json")
-    library = (
-        load(project).get("library")
-        if project.is_file() and not (seekfree or longqiu)
-        else None
-    )
-    cmake, folder = packages.prepare(library, progress)
+    metadata = load(project) if project.is_file() else {}
+    library = metadata.get("library") if not (seekfree or longqiu) else None
+    generation = BOARDS[metadata["board"]]["device"][2] if metadata.get("example") else None
+    cmake, folder = packages.prepare(library, progress, generation)
+    illd = packages.illd_folder(generation) if generation in packages.ILLD_ARCHIVES else ILLD
     if library == "seekfree":
         seekfree = folder
     elif library == "longqiu":
@@ -213,7 +250,7 @@ def build(seekfree=None, longqiu=None, progress=lambda msg: None, stream=False):
         "build",
         f"-DCMAKE_TOOLCHAIN_FILE={ROOT}/cmake/tricore-toolchain.cmake",
         f"-DTRICORE_TOOLCHAIN_ROOT={TRICORE}",
-        f"-DILLD_ROOT={ILLD}",
+        f"-DILLD_ROOT={illd}",
         *options,
     ]
     compile_args = [cmake, "--build", "build"]

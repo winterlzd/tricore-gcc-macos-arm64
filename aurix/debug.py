@@ -1,6 +1,7 @@
-"""One OpenOCD process per session. Private Tcl pipe, CPU0 GDB on loopback."""
+"""One OpenOCD process per session. Private Tcl pipe, per-core GDB on loopback."""
 
 import os
+import re
 import select
 import subprocess
 import tempfile
@@ -21,6 +22,63 @@ from .core import (
 from .profiles import BASES, PROFILES
 
 GDB_PORT = 3333
+
+# IfxAsclin_reg(def).h and IfxPort_reg(def).h. Exclude destructive reads.
+ASCLIN_FIELDS = {
+    "BITCON": {"PRESCALER": (0, 12), "OVERSAMPLING": (16, 4), "SAMPLEPOINT": (24, 4), "SM": (31, 1)},
+    "FRAMECON": {"IDLE": (6, 3), "STOP": (9, 3), "LEAD": (12, 3), "MODE": (16, 2),
+                 "MSB": (28, 1), "CEN": (29, 1), "PEN": (30, 1), "ODD": (31, 1)},
+}
+PORT_OUT = {
+    "2": {"P02": 0xF003A200, "P10": 0xF003B000, "P20": 0xF003C000, "P22": 0xF003C200},
+    "3": {"P02": 0xF003A200, "P10": 0xF003AA00, "P20": 0xF003B400, "P22": 0xF003B600},
+    "4": {"P02": 0xF003A820, "P10": 0xF003C820, "P20": 0xF003F020, "P22": 0xF003F820},
+}
+
+
+def peripherals(device):
+    generation = device[2]
+    tc4 = generation == "4"
+    registers = {}
+    for index in ((0,) if device in ("TC22x", "TC23x") else (0, 2)):
+        address = 0xF46C010C + index * 0x200 if tc4 else 0xF0000614 + index * 0x100
+        for reg, fields in ASCLIN_FIELDS.items():
+            registers[f"ASCLIN{index}_{reg}"] = (address + (4 if reg == "FRAMECON" else 0), fields)
+    pins = {f"P{i}": (i, 1) for i in range(16)}
+    for port, address in PORT_OUT[generation].items():
+        registers[port + "_OUT"] = (address, pins)
+        registers[port + "_IN"] = (address + (4 if tc4 else 0x24), pins)
+    return registers
+
+
+def disassemble(elf, location):
+    path = Path(elf).resolve(strict=True)
+    if re.fullmatch(r"0[xX][0-9a-fA-F]{1,8}", location):
+        start, size = int(location, 16), 256
+    else:
+        start, size = symbol(path, location)
+    end = min(start + min(size or 256, 4096), 2**32)
+    output = command([PREFIX + "objdump", "-d", f"--start-address={start:#x}",
+                      f"--stop-address={end:#x}", path], timeout=15)
+    lines = output.splitlines()
+    if not any(re.match(r"\s*[0-9a-f]+:\s", line) for line in lines):
+        raise ValueError("No executable code at this location")
+    return dict(output="\n".join(lines[2:]).strip())
+
+
+def validate_debug(op, args, device):
+    count = len(DEBUG_DEVICES[device]["cores"])
+    core = args.get("core", 0)
+    if type(core) is not int or not 0 <= core < count:
+        raise ValueError(f"Expected --core 0..{count - 1}")
+    if op == "evaluate":
+        expression = args["expression"]
+        # Permit comparisons but reject assignments and increment/decrement before attach.
+        if (not re.fullmatch(r"[a-zA-Z0-9_.$ ()\[\]+*/%&|^~<>!=-]{1,200}", expression)
+                or not expression.strip() or re.search(r"\+\+|--|(?<![<>=!])=(?!=)|<<=|>>=", expression)):
+            raise ValueError("Expected one read-only Watch expression")
+    if op == "peripheral" and args["register"] not in peripherals(device):
+        raise ValueError("Unsupported peripheral register")
 
 
 class Target:
@@ -197,6 +255,27 @@ def symbol(elf, name):
 
 
 def debug(t, op, args):
+    core = args.get("core", 0)
+    if core or op in ("evaluate", "peripheral"):
+        validate_debug(op, args, t.device["name"])
+    if not core:
+        return debug_selected(t, op, args, core)
+    # Session requests are serialized. Flash and subsequent clients expect CPU0.
+    try:
+        t.call(f"targets {t.targets[core]}")
+        return debug_selected(t, op, args, core)
+    finally:
+        t.call(f"targets {t.targets[0]}")
+
+
+def debug_selected(t, op, args, core):
+    if op == "peripheral":
+        name = args["register"]
+        address, layout = peripherals(t.device["name"])[name]
+        value = t.words(address)[0]
+        fields = {key: (value >> shift) & ((1 << width) - 1)
+                  for key, (shift, width) in layout.items()}
+        return dict(register=name, address=hex(address), value=f"0x{value:08x}", fields=fields)
     if op == "regs":
         names = ["pc", "psw", "pcx", "lcx", "fcx", "icr"] + [
             f"{p}{n}" for p in "ad" for n in range(16)
@@ -204,7 +283,7 @@ def debug(t, op, args):
         words = t.call("get_reg {" + " ".join(names) + "}").split()
         registers = dict(zip(words[::2], words[1::2]))
         if set(registers) != set(names):
-            raise RuntimeError("Incomplete register read. Halt CPU0 first.")
+            raise RuntimeError(f"Incomplete register read. Halt CPU{core} first.")
         return registers
     if op in ("info", "probe", "debug"):
         return dict(gdb=f"127.0.0.1:{GDB_PORT}", **t.identify())
@@ -258,8 +337,9 @@ def debug(t, op, args):
             RSTSTAT=hex(status), flags=[v for i, v in bits.items() if status & 1 << i]
         )
     if op == "trap":
-        # TC4Dx reads CPU0 HRA, not the hypervisor or guest B register bank.
-        dstr, pstr, addr = [t.words(x)[0] for x in (0xF8819010, 0xF8819200, 0xF881901C)]
+        # TC4Dx reads the selected core's HRA bank.
+        base = (t.profile.bases if t.profile else BASES)[core]
+        dstr, pstr, addr = [t.words(base + x)[0] for x in (0x19010, 0x19200, 0x1901C)]
         return dict(
             DSTR=hex(dstr),
             PSTR=hex(pstr),
@@ -271,7 +351,7 @@ def debug(t, op, args):
     if op in ("break", "watch", "unbreak", "unwatch", "variable"):
         addr, size = symbol(args["elf"], args["symbol"])
         if op == "variable":
-            return debug(t, "read", dict(address=addr, length=size))
+            return debug_selected(t, "read", dict(address=addr, length=size), core)
         if op == "watch" and size not in (1, 2, 4, 8):
             raise ValueError("Expected a 1/2/4/8-byte symbol")
         t.call(
@@ -283,26 +363,25 @@ def debug(t, op, args):
             }[op]
         )
         return dict(symbol=args["symbol"], address=hex(addr))
-    if op == "backtrace":
-        return dict(
-            frames=command(
-                [
-                    GDB,
-                    "-nx",
-                    "-batch",
-                    "-iex",
-                    "set auto-load off",
-                    Path(args["elf"]).resolve(strict=True),
-                    "-ex",
-                    f"target remote 127.0.0.1:{GDB_PORT}",
-                    "-ex",
-                    "bt",
-                    "-ex",
-                    "disconnect",
-                ],
-                timeout=20,
-            )
-        )
+    if op in ("backtrace", "evaluate"):
+        if t.call("set ::clients") != "0":
+            raise RuntimeError("Disconnect external GDB first")
+        options = [GDB, "-nx", "-batch", "-iex", "set auto-load off", Path(args["elf"]).resolve(strict=True)]
+        if op == "evaluate":
+            for setting in ("may-call-functions off", "may-write-memory off", "may-write-registers off",
+                            "print elements 64", "print repeats 8"):
+                options.extend(["-ex", "set " + setting])
+            action = "print " + args["expression"]
+        else:
+            action = "bt"
+        options.extend(["-ex", f"target remote 127.0.0.1:{GDB_PORT + core}"])
+        result = command(options + ["-ex", action, "-ex", "disconnect"], timeout=20)
+        if op == "backtrace":
+            return dict(frames=result)
+        match = re.search(r"(?ms)^\$\d+ = (.+)", result)
+        if not match:
+            raise ValueError(result or "Watch evaluation failed")
+        return dict(expression=args["expression"], value=match[1].strip())
     cmd = {
         "halt": "halt",
         "run": "resume",
@@ -311,5 +390,5 @@ def debug(t, op, args):
         "reset": "reset halt" if args.get("halt") else "reset run",
     }[op]
     return dict(
-        command=cmd, output=t.call(cmd), state=t.call(f"{t.targets[0]} curstate")
+        command=cmd, output=t.call(cmd), state=t.call(f"{t.targets[core]} curstate")
     )

@@ -10,11 +10,11 @@ On December 21, 2026, an Apple Silicon Mac was used to create a project for the 
 
 ## Choose TricoreKit or the aurix CLI
 
-[Download TricoreKit v1.2.1](https://github.com/winterlzd/tricore-gcc-macos-arm64/releases/download/v1.2.1/TricoreKit-macos-arm64.zip) · [Standalone CLI](https://github.com/winterlzd/tricore-gcc-macos-arm64/releases/download/v1.2.1/aurix-cli.tar.gz) · [Toolchain and checksums](https://github.com/winterlzd/tricore-gcc-macos-arm64/releases/tag/v1.2.1)
+[Download TricoreKit v1.3.0](https://github.com/winterlzd/tricore-gcc-macos-arm64/releases/download/v1.3.0/TricoreKit-macos-arm64.zip) · [Standalone CLI](https://github.com/winterlzd/tricore-gcc-macos-arm64/releases/download/v1.3.0/aurix-cli.tar.gz) · [Toolchain and checksums](https://github.com/winterlzd/tricore-gcc-macos-arm64/releases/tag/v1.3.0)
 
 TricoreKit is a native desktop app for macOS 26 or later. Unzip and open the app, then select **Download and Set Up** on first launch to install the toolchain. Press `⌘N` to create a project or `⌘O` to open an existing one. TricoreKit and the CLI share projects, dependency caches, and a local debug service. [TricoreKit guide](desktop/README.md) · [Install the standalone aurix CLI](#install-the-aurix-cli)
 
-Version 1.2.0 supports local builds, offline image analysis, live debugging, and PFlash programming for 11 devices or series across the TC2xx, TC3xx, and TC4xx families. Hardware tests passed on the TC264DA and the TC387 (Longqiu TC387QP). Hardware testing for the TC264D is pending. Live features for the other eight targets are experimental. [Target settings, driver versions, and startup restrictions](docs/AURIX-CLI.md#工程目标)
+Version 1.3.0 adds board examples, a serial assistant, and multicore debugging. The 14 board profiles cover 11 devices or series across the TC2xx, TC3xx, and TC4xx families. Previous hardware tests covered basic debugging and PFlash programming on the TC264DA and the Longqiu TC387QP. Hardware testing for the TC264D is pending. Live features for the other eight targets are experimental. [Target settings, driver versions, and startup restrictions](docs/AURIX-CLI.md#工程目标)
 
 ## TricoreKit preview
 
@@ -56,7 +56,7 @@ The installer adds `aurix` to your zsh or bash `PATH`. Open a new terminal to [c
 
 The prebuilt toolchain runs without Homebrew. Install CMake, Ninja, or other build tools as needed by your project.
 
-The GUI and CLI share the [v1.2.1 SDK](https://github.com/winterlzd/tricore-gcc-macos-arm64/releases/download/v1.2.1/aurix-sdk-macos-arm64.tar.gz), cached by version and SHA-256. The updated OpenOCD fixes PFlash layout validation and per-sector blank checks for the TC22x and TC364. Finish any active tasks and stop the old debug service before upgrading. Pre-release tests ran on macOS 27.3.1. Testing on a Mac running macOS 13 is pending.
+The GUI and CLI share the [v1.3.0 SDK](https://github.com/winterlzd/tricore-gcc-macos-arm64/releases/download/v1.3.0/aurix-sdk-macos-arm64.tar.gz), cached by version and SHA-256. This release reuses the previous toolchain and updates the debug service protocol to version 4. Finish any active tasks and stop the old debug service before upgrading. Pre-release tests ran on macOS 27.3.1. Testing on a Mac running macOS 13 is pending.
 
 ## Quick start
 
@@ -104,6 +104,21 @@ aurix flash --dry-run
 ```
 
 `aurix new` downloads the SDK, the selected board's libraries, and CMake if needed. It stores them in `~/Library/Caches/aurix/` and reuses the cache for future projects targeting the same board. Use `--board longqiu-tc264` for a Longqiu board. `aurix uninstall` removes the CLI, its cache, and the `PATH` entries added by the installer. Project files are kept.
+
+Use `--example` to create a board example with aurix v1.3.0.
+
+```bash
+aurix new blink --board seekfree-tc264 --example blink
+aurix new uart --board longqiu-tc387 --example uart
+cd uart
+aurix build
+aurix flash --dry-run
+aurix disassemble main
+```
+
+[Board examples](docs/AURIX-CLI.md#板级示例) include `blink`, `gpio`, `uart`, `stm`, `pwm`, `adc`, `can` and `multicore`. Single-core TC22x and TC23x targets support the first seven. PWM uses software timing and CAN uses internal loopback. Check `board.h`, `target.cmake` and boot settings against the schematic before running these development examples. Cross-builds have been tested offline. Hardware validation is pending.
+
+In TricoreKit, use ⌘N to choose an example, ⌘K for the [serial assistant](desktop/README.md#串口助手) and ⌘D for per-core debugging. To plot the UART example, select 115200 8N1 and Seekfree Float32, then send `1.5` on CH1. Watch expressions and backtraces halt the selected core. End active debugging and run `aurix daemon stop` once if an older service is running.
 
 Connecting a miniWiggler for the first time resets the board. Disconnect power to motors and other actuators before connecting the board. The commands above preview the operation offline. [Flashing walkthrough for the Seekfree TC264DA blink example](docs/AURIX-CLI.md#逐飞-tc264da-闪灯实测)
 

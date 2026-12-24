@@ -1,1 +1,5 @@
-{"template":"tc264","adapter":"longqiu","library":"longqiu","device":"TC264DA","xtal_hz":20000000}
+{
+  "template":"tc264", "adapter":"longqiu", "library":"longqiu", "device":"TC264DA", "xtal_hz":20000000,
+  "led":"P10.6", "button":"P22.0",
+  "uart":{"index":0, "tx":"P14.0", "rx":"P14.1", "select":0, "alt":2}
+}

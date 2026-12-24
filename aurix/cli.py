@@ -6,6 +6,7 @@ from pathlib import Path
 
 from . import core, daemon, install, mcp, ports
 from .flash import geometry
+from .debug import disassemble, peripherals
 from .service import prepare
 from .terminal import Terminal, event, size
 
@@ -55,6 +56,9 @@ def parser():
     )
     locate.add_argument("address", type=lambda s: int(s, 0))
     locate.add_argument("--elf", type=Path, default=Path("build/firmware.elf"))
+    assembly = sub.add_parser("disassemble", help="Disassemble a local ELF function or 0x address")
+    assembly.add_argument("location", nargs="?", default="main")
+    assembly.add_argument("--elf", type=Path, default=Path("build/firmware.elf"))
     sub.add_parser(
         "status",
         parents=[inspectable],
@@ -80,6 +84,7 @@ def parser():
     new = sub.add_parser("new")
     new.add_argument("path", type=Path)
     new.add_argument("--board", choices=core.BOARDS, required=True)
+    new.add_argument("--example", choices=core.EXAMPLES, help="Board example (multicore needs CPU1)")
     new.add_argument("--no-board-library", action="store_true", help="Use iLLD only")
     for name in (
         "probe",
@@ -93,6 +98,8 @@ def parser():
         "run",
         "reset",
         "regs",
+        "evaluate",
+        "peripheral",
         "backtrace",
         "read",
         "break",
@@ -106,6 +113,14 @@ def parser():
         "reset-reason",
     ):
         p = sub.add_parser(name, parents=[inspectable if name == "flash" else common])
+        if name in ("halt", "run", "continue", "step", "regs", "read", "trap", "backtrace",
+                    "evaluate", "variable", "watch", "unwatch", "break", "unbreak", "peripheral"):
+            p.add_argument("--core", type=int, default=0, help="CPU index (default 0)")
+        if name == "evaluate":
+            p.add_argument("expression")
+            p.add_argument("--elf")
+        if name == "peripheral":
+            p.add_argument("register", choices=sorted({reg for d in core.DEBUG_DEVICES for reg in peripherals(d)}))
         if name in ("flash", "verify", "backup", "erase"):
             p.epilog = "Progress: --tui for a progress bar, --no-tui for logs, --events for NDJSON."
         if name in ("flash", "verify"):
@@ -142,6 +157,8 @@ def dispatch(op, args, progress):
         raise ValueError("--live requires --dry-run")
     if op == "doctor":
         return core.doctor()
+    if op == "disassemble":
+        return disassemble(args["elf"], args["location"])
     if op == "cache":
         if args["remove"] and daemon.manage("status")["running"]:
             raise RuntimeError("Stop the debug service before clearing the cache")
@@ -185,6 +202,7 @@ def dispatch(op, args, progress):
             reference_only=selected.get("reference_only", False),
             experimental=selected.get("experimental", False),
             cores=selected.get("cores", []),
+            peripherals=sorted(peripherals(name)),
             ram=selected.get("ram", {}),
             daemon=status,
         )
@@ -192,7 +210,7 @@ def dispatch(op, args, progress):
         return install.uninstall()
     if op == "new":
         return core.new(
-            args["path"], args["board"], progress, not args["no_board_library"]
+            args["path"], args["board"], progress, not args["no_board_library"], args["example"]
         )
     if op == "build":
         return core.build(
@@ -228,6 +246,9 @@ def dispatch(op, args, progress):
 
 
 def display(op, data):
+    if op == "disassemble":
+        print(data["output"])
+        return
     if op in ("probe", "info", "debug"):
         print("AURIX Device Information\n")
         if data.get("identification") == "family":

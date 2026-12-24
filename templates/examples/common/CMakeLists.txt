@@ -1,0 +1,83 @@
+cmake_minimum_required(VERSION 3.20)
+include(target.cmake)
+project(aurix_${AURIX_DEVICE}_${EXAMPLE} C ASM)
+
+if(GENERATION EQUAL 2)
+  set(base "${ILLD_ROOT}/src/${ILLD_DEVICE}/BaseSw")
+  set(family ${ILLD_DEVICE})
+  set(framework ${ILLD_DEVICE})
+elseif(GENERATION EQUAL 3)
+  set(base "${ILLD_ROOT}/src/BaseSw")
+  set(family TC3xx)
+  string(REPLACE x A framework "${ILLD_DEVICE}")
+  if(ILLD_DEVICE STREQUAL "TC39xB")
+    set(framework TC39B)
+  endif()
+else()
+  set(base "${ILLD_ROOT}/src/Libraries")
+  set(family TC4xx)
+  set(framework TC4Dx)
+endif()
+set(cpu "${base}/iLLD/${family}/Tricore")
+set(common "${cpu}")
+if(GENERATION EQUAL 4)
+  set(common "${base}/iLLD/${family}/CpuGeneric")
+endif()
+set(sfr "${base}/Infra/Sfr/${ILLD_DEVICE}")
+set(config "${ILLD_ROOT}/examples/BaseFramework_${framework}/0_Src/AppSw/CpuGeneric/Config")
+
+# Apply the board oscillator and package locally, never modify the shared iLLD.
+file(READ "${config}/Ifx_Cfg.h" settings)
+string(REGEX REPLACE "(IFX_CFG_(SCU|CLOCK)_XTAL_FREQUENCY)[ \t]+\\([0-9]+\\)" "\\1 (${XTAL_HZ})" settings "${settings}")
+if(PIN_PACKAGE)
+  string(REPLACE "#define IFX_PIN_PACKAGE_516" "#define IFX_PIN_PACKAGE_${PIN_PACKAGE}" settings "${settings}")
+endif()
+file(CONFIGURE OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/Ifx_Cfg.h" CONTENT "@settings@" @ONLY)
+
+# Keep the project independent of the vendor CRT, interrupt table and boot headers.
+set(modules Cpu Port Stm ScuCcu ScuWdt Wtu Clock Src Smu)
+if(EXAMPLE STREQUAL "uart")
+  list(APPEND modules Asclin)
+elseif(EXAMPLE STREQUAL "can")
+  list(APPEND modules Can Multican)
+elseif(EXAMPLE STREQUAL "adc")
+  list(APPEND modules Vadc Evadc Adc)
+  if(GENERATION EQUAL 4)
+    list(APPEND modules Dma)
+    list(APPEND sources "${common}/Dma/Dma/IfxDma_Dma.c")
+  endif()
+endif()
+set(driver_dirs "${cpu}" "${common}")
+list(REMOVE_DUPLICATES driver_dirs)
+foreach(module IN LISTS modules)
+  foreach(dir IN LISTS driver_dirs)
+    file(GLOB files "${dir}/*/Std/Ifx${module}.c" "${dir}/_Impl/Ifx${module}_cfg.c"
+      "${dir}/_Impl/${ILLD_DEVICE}/Ifx${module}_cfg_*.c"
+      "${dir}/${module}/Can/Ifx*_Can.c" "${dir}/${module}/Adc/Ifx*_Adc.c"
+      "${dir}/${module}/Tmadc/Ifx*_Tmadc.c")
+    list(APPEND sources ${files})
+  endforeach()
+endforeach()
+list(REMOVE_DUPLICATES sources)
+add_library(illd STATIC ${sources})
+target_include_directories(illd PUBLIC "${CMAKE_CURRENT_BINARY_DIR}" "${config}" "${base}" "${cpu}" "${common}"
+  "${cpu}/_PinMap" "${common}/_PinMap" "${cpu}/_Impl" "${common}/_Impl"
+  "${cpu}/_PinMap/${ILLD_DEVICE}" "${common}/_PinMap/${ILLD_DEVICE}" "${common}/Ap"
+  "${cpu}/_Impl/${ILLD_DEVICE}" "${common}/_Impl/${ILLD_DEVICE}"
+  "${cpu}/Cpu/Std" "${base}/Infra/Platform" "${base}/Infra/Platform/Compilers"
+  "${sfr}" "${sfr}/_Reg" "${base}/Service/CpuGeneric" "${base}/Infra/Ssw/${family}/Tricore")
+target_compile_options(illd PUBLIC -O2 -ffunction-sections -fdata-sections)
+add_executable(firmware.elf start.S startup.c main.c)
+target_compile_definitions(firmware.elf PRIVATE GENERATION=${GENERATION} EXAMPLE_${EXAMPLE}=1)
+target_compile_options(firmware.elf PRIVATE -g -ffreestanding)
+if(ILLD_DEVICE STREQUAL "TC26B")
+  include("${TRICORE_PACKAGE_ROOT}/cmake/car-libraries.cmake")
+  add_car_libraries(firmware.elf)
+endif()
+target_link_libraries(firmware.elf PRIVATE illd m c gcc)
+set(script "${CMAKE_CURRENT_SOURCE_DIR}/flash.ld")
+set_property(TARGET firmware.elf PROPERTY LINK_DEPENDS "${script}")
+target_link_options(firmware.elf PRIVATE -nostartfiles "-T${script}" -Wl,--gc-sections,-Map=firmware.map)
+add_custom_command(TARGET firmware.elf POST_BUILD
+  COMMAND ${CMAKE_OBJCOPY} -O ihex firmware.elf firmware.hex
+  COMMAND ${CMAKE_SIZE} firmware.elf)

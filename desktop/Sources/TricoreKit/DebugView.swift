@@ -7,6 +7,9 @@ struct DebugView: View {
     @ViewState private var symbol = "main"
     @ViewState private var settings = false
     @ViewState private var section = 0
+    @ViewState private var expression = ""
+    @ViewState private var location = "main"
+    @ViewState private var peripheral = "ASCLIN0_FRAMECON"
 
     var body: some View {
         VStack(alignment: .leading, spacing: 16) {
@@ -35,14 +38,16 @@ struct DebugView: View {
             }
             HStack {
                 if model.attached {
-                    Text("GDB   127.0.0.1:3333").monospaced().textSelection(.enabled)
+                    Text(verbatim: "GDB   127.0.0.1:\(3333 + model.debugCore)").monospaced().textSelection(.enabled)
                 } else {
-                    Text(model.t("连接后可调试 CPU0")).foregroundStyle(.secondary)
+                    Text(model.t("连接后可选择调试核")).foregroundStyle(.secondary)
                 }
             }
         }.panel()
         HStack(spacing: 10) {
-            Text("CPU0").fontWeight(.semibold).padding(.trailing, 5)
+            Picker(model.t("调试核"), selection: Binding(get: { model.debugCore }, set: model.selectCore)) {
+                ForEach(0..<max(1, model.monitor?.cores.count ?? 0), id: \.self) { Text("CPU\($0)").tag($0) }
+            }.labelsHidden().fixedSize()
             Button(model.t("暂停"), systemImage: "pause.fill") { model.debug("暂停", ["halt"]) }
             Button(model.t("继续"), systemImage: "play.fill") { model.debug("继续", ["continue"]) }
             Button(model.t("单步"), systemImage: "forward.end.fill") { model.debug("单步", ["step"]) }
@@ -58,13 +63,17 @@ struct DebugView: View {
                 Text(model.t("内存")).tag(1)
                 Text(model.t("符号与断点")).tag(2)
                 Text(model.t("异常分析")).tag(3)
-            }.pickerStyle(.segmented).labelsHidden().frame(maxWidth: 640)
+                Text("Watch").tag(4)
+                Text(model.t("外设")).tag(5)
+                Text(model.t("反汇编")).tag(6)
+            }.pickerStyle(.segmented).labelsHidden()
+            if [2, 4, 6].contains(section) { elfPicker }
             switch section {
             case 0:
                 HStack {
                     Button(model.t("读取寄存器"), systemImage: "arrow.clockwise") { model.debug("读取寄存器", ["regs"]) }
                         .disabled(!model.attached || model.busy)
-                    Text(model.t("先暂停 CPU0，再读取寄存器快照。")).foregroundStyle(.secondary)
+                    Text(model.t("请先暂停所选内核。")).foregroundStyle(.secondary)
                 }
                 if !model.registers.isEmpty {
                     LazyVGrid(columns: [GridItem(.adaptive(minimum: 155))], spacing: 6) {
@@ -95,15 +104,6 @@ struct DebugView: View {
                             !model.attached || model.busy || address.isEmpty || !(1...4096).contains(Int(length) ?? 0))
                 }.textFieldStyle(.roundedBorder)
             case 2:
-                HStack {
-                    Button(model.t("选择 ELF…")) {
-                        if let file = pickURL(model.t("选择调试符号文件"), directory: false, types: ["elf"]) {
-                            model.debugELF = file
-                        }
-                    }.disabled(model.busy)
-                    Text(model.debugELF?.path ?? model.t("请选择与芯片程序匹配的 ELF"))
-                        .lineLimit(1).truncationMode(.middle).foregroundStyle(.secondary)
-                }
                 let elf = ["--elf", model.debugELF?.path ?? ""]
                 TextField(model.t("符号名"), text: $symbol).monospaced().textFieldStyle(.roundedBorder)
                     .frame(maxWidth: 340).disabled(!model.attached || model.busy || model.debugELF == nil)
@@ -121,7 +121,29 @@ struct DebugView: View {
                     }.disabled(symbol.isEmpty)
                     Button(model.t("调用栈")) { model.debug("调用栈", ["backtrace"] + elf) }
                 }.disabled(!model.attached || model.busy || model.debugELF == nil)
-                Text(model.t("调用栈通过 GDB 读取，会暂停 CPU0。变量以原始字节显示。")).foregroundStyle(.secondary)
+                Text(model.t("GDB 会暂停所选内核，请先断开外部 GDB。")).foregroundStyle(.secondary)
+            case 4: watchPanel
+            case 5:
+                HStack {
+                    Picker(model.t("外设寄存器"), selection: $peripheral) {
+                        ForEach(model.monitor?.peripherals ?? [peripheral], id: \.self) {
+                            Text(verbatim: $0).tag($0)
+                        }
+                    }.fixedSize().onChange(of: model.device) { peripheral = "ASCLIN0_FRAMECON" }
+                    Button(model.t("读取寄存器")) { model.debug(peripheral, ["peripheral", peripheral]) }
+                        .disabled(!model.attached || model.busy)
+                }
+            case 6:
+                HStack {
+                    TextField(model.t("函数名或十六进制地址"), text: $location).monospaced().textFieldStyle(.roundedBorder)
+                    if let pc = model.registers["pc"] {
+                        Button("PC") { location = pc; model.disassemble(pc) }
+                    }
+                    Button(model.t("反汇编")) { model.disassemble(location) }.disabled(location.isEmpty)
+                }.disabled(model.debugELF == nil || model.busy)
+                ScrollView([.horizontal, .vertical]) {
+                    Text(verbatim: model.assembly).font(.system(size: 12, design: .monospaced)).textSelection(.enabled)
+                }.frame(maxWidth: .infinity, minHeight: 210, maxHeight: 340, alignment: .topLeading)
             default:
                 HStack {
                     Button(model.device == "TC4Dx" ? model.t("读取 Trap 状态（HRA）") : model.t("读取 Trap 状态")) {
@@ -139,5 +161,42 @@ struct DebugView: View {
             }
             Console(text: model.debugText, placeholder: model.t("读取结果和执行状态会显示在这里。"), height: 195)
         }.panel()
+    }
+
+    private var elfPicker: some View {
+        HStack {
+            Button(model.t("选择 ELF…")) {
+                if let file = pickURL(model.t("选择调试符号文件"), directory: false, types: ["elf"]) {
+                    model.debugELF = file
+                }
+            }.disabled(model.busy)
+            Text(model.debugELF?.path ?? model.t("请选择与芯片程序匹配的 ELF"))
+                .lineLimit(1).truncationMode(.middle).foregroundStyle(.secondary)
+        }
+    }
+
+    @ViewBuilder private var watchPanel: some View {
+        let value = expression.trimmingCharacters(in: .whitespaces)
+        HStack {
+            TextField("heartbeat[0] + 1", text: $expression).monospaced().textFieldStyle(.roundedBorder)
+            Button(model.t("添加"), systemImage: "plus") {
+                model.watches.append(value)
+                expression = ""
+            }.disabled(model.busy || value.isEmpty || model.watches.contains(value))
+            Button(model.t("刷新"), systemImage: "arrow.clockwise") { model.refreshWatches() }
+                .disabled(model.busy || !model.attached || model.debugELF == nil || model.watches.isEmpty)
+        }
+        ForEach(model.watches, id: \.self) { item in
+            HStack {
+                Text(verbatim: item).bold()
+                Spacer()
+                Text(verbatim: model.watchValues[item] ?? "—").textSelection(.enabled)
+                Button(model.t("移除"), systemImage: "minus.circle") {
+                    model.watches.removeAll { $0 == item }
+                    model.watchValues[item] = nil
+                }.labelStyle(.iconOnly).disabled(model.busy)
+            }.monospaced()
+        }
+        Text(model.t("GDB 会暂停所选内核，请先断开外部 GDB。")).foregroundStyle(.secondary)
     }
 }

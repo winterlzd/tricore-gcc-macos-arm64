@@ -23,6 +23,7 @@ SDK_COMPONENTS = {
     "tools/tricore": (
         "bin/tricore-elf-gcc",
         "bin/tricore-elf-objcopy",
+        "bin/tricore-elf-objdump",
         "bin/tricore-elf-nm",
     ),
     "tools/aurix/bin/tricore-elf-gdb": ("",),
@@ -44,6 +45,25 @@ CMAKE = CACHE / "cmake-4.1.2"
 CMAKE_BIN = "CMake.app/Contents/bin/cmake"
 CMAKE_URL = "https://github.com/Kitware/CMake/releases/download/v4.1.2/cmake-4.1.2-macos-universal.tar.gz"
 CMAKE_SHA = "3be85f5b999e327b1ac7d804cbc9acd767059e9f603c42ec2765f6ab68fbd367"
+
+# Same Infineon revisions as scripts/extract-flash-maps.py. Only board examples
+# need these sources. Legacy bare-metal projects remain independent of them.
+ILLD_ARCHIVES = {
+    "3": (
+        "0ac35954997fc5045f25f477c29c169bd4dd23da",
+        "030988c525fca19864bcb9de9dc74da59f47249996170d07305c0b6a7e8ec990",
+        "src/BaseSw/iLLD/TC3xx/Tricore/Scu/Std/IfxScuCcu.c",
+    ),
+    "4": (
+        "b5996df6bd1cf471040cb18a1c40191a0123cab3",
+        "f4224867b24dfcd5341859066a3074a1c3effe01e8fd1e3cef47948464e81b2a",
+        "src/Libraries/iLLD/TC4xx/CpuGeneric/Clock/Std/IfxClock.c",
+    ),
+}
+
+
+def illd_folder(generation):
+    return CACHE / f"illd-tc{generation}x-{ILLD_ARCHIVES[generation][0][:12]}"
 
 # Fetch only the sources used by cmake/car-libraries.cmake, excluding example
 # firmware, prebuilt objects and vendor startup code.
@@ -203,7 +223,7 @@ def ensure(folder, files, progress, archive=None, base_url=None):
         stage.rename(folder)
 
 
-def prepare(library, progress):
+def prepare(library, progress, generation=None):
     if library and library not in LIBRARIES:
         raise ValueError(f"Unknown board library: {library}")
     executable = cmake()
@@ -222,6 +242,10 @@ def prepare(library, progress):
             ensure(SDK, SDK_FILES, progress, archive=(SDK_URL, SDK_SHA))
         if executable == CMAKE / CMAKE_BIN:
             ensure(CMAKE, [CMAKE_BIN], progress, archive=(CMAKE_URL, CMAKE_SHA))
+        if generation in ILLD_ARCHIVES:
+            commit, digest, source = ILLD_ARCHIVES[generation]
+            url = f"https://codeload.github.com/Infineon/illd_release_tc{generation}x/tar.gz/{commit}"
+            ensure(illd_folder(generation), [source], progress, archive=(url, digest))
         folder = None
         if library:
             repo, commit, subdir, files = LIBRARIES[library]
@@ -242,6 +266,7 @@ def cache_info(remove=None):
     packages = [SDK.name, CMAKE.name] + [
         f"{name}-{commit[:12]}" for name, (_, commit, _, _) in LIBRARIES.items()
     ]
+    packages.extend(illd_folder(g).name for g in ILLD_ARCHIVES)
     if remove is not None and remove not in packages:
         raise ValueError("Unknown cache package")
     result = dict(path=str(CACHE), packages=[])

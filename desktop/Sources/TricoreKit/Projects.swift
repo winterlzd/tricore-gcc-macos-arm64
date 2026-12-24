@@ -8,6 +8,10 @@ struct NewProject: View {
     @ViewState private var chip = "TC264DA"
     @ViewState private var board = "tc264"
     @ViewState private var library = false
+    @ViewState private var example = ""
+    private let names = ["blink": "LED 闪灯", "gpio": "GPIO 按键输入", "uart": "UART 串口通信",
+                         "stm": "STM 定时器", "pwm": "PWM 输出", "adc": "ADC 采集",
+                         "can": "CAN 内部回环", "multicore": "多核通信"]
 
     private var destination: URL { parent.appending(path: name, directoryHint: .isDirectory) }
     private var chips: [String] {
@@ -23,7 +27,8 @@ struct NewProject: View {
             get: { chip },
             set: { selected in
                 chip = selected
-                board = model.tools?.boards.first { $0.value.device == selected && $0.value.library == nil }?.key ?? ""
+                board = templates.first { $0.hasPrefix("tc") } ?? ""
+                if model.tools?.boards[board]?.examples?.contains(example) != true { example = "" }
                 library = false
             })
     }
@@ -80,8 +85,17 @@ struct NewProject: View {
                 }
                 if let selected = model.tools?.boards[board] {
                     GridRow {
+                        Text(model.t("示例"))
+                        Picker(model.t("示例"), selection: $example) {
+                            Text(model.t("默认工程")).tag("")
+                            ForEach(selected.examples ?? [], id: \.self) { key in
+                                Text(model.t(names[key] ?? key)).tag(key)
+                            }
+                        }.labelsHidden().pickerStyle(.menu)
+                    }
+                    GridRow {
                         Text(model.t("编译配置"))
-                        Text("\(selected.compiler)  ·  \(model.t(selected.driver))").monospaced().foregroundStyle(
+                        Text("\(selected.compiler)  ·  \(example.isEmpty ? model.t(selected.driver) : "iLLD")").monospaced().foregroundStyle(
                             .secondary)
                     }
                     if let adapter = selected.adapter {
@@ -114,7 +128,7 @@ struct NewProject: View {
                 Spacer()
                 Button(model.t("取消")) { dismiss() }.glassAction().keyboardShortcut(.cancelAction)
                 Button(model.t("创建工程")) {
-                    model.create(destination, board: board, library: library)
+                    model.create(destination, board: board, library: library, example: example)
                     dismiss()
                 }.primaryAction().keyboardShortcut(.defaultAction).disabled(
                     invalid || FileManager.default.fileExists(atPath: destination.path) || model.busy
@@ -148,8 +162,9 @@ struct ProjectsView: View {
                     .lineLimit(1).truncationMode(.middle).help(current.root.path)
                 HStack {
                     Metric(model.t("工程模板"), current.config?.board ?? "CMake")
+                    if let example = current.config?.example { Metric(model.t("示例"), example) }
                     Metric(model.t("目标型号"), model.device)
-                    Metric(model.t("驱动库"), current.config?.library ?? model.t(model.board?.driver ?? "工程配置"))
+                    Metric(model.t("驱动库"), current.config?.library ?? model.driver)
                 }
                 Divider()
                 ProjectFiles(root: current.root)

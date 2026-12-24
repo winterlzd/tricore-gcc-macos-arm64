@@ -155,6 +155,7 @@ struct Tools: Decodable {
     struct Board: Decodable {
         let device: String
         let adapter, library, cpu, illd: String?
+        let examples: [String]?
         var compiler: String { cpu == "tc162" ? "-mtc162" : "-mcpu=\(cpu ?? "tc26xx")" }
         var driver: String { illd.map { "iLLD · \($0)" } ?? (cpu == nil ? "iLLD · TC26B" : "裸机 C") }
     }
@@ -201,6 +202,7 @@ struct Monitor: Decodable {
     let daemon: Service
     let banks: [Bank]
     let cores: [Core]
+    let peripherals: [String]?
     let ram: [String: Memory]
     var probes: [USB] { adapters.filter { $0.usb == "058b:0043" } }
     var capacity: Int { banks.reduce(0) { $0 + $1.size } }
@@ -233,22 +235,33 @@ struct BuildResult: Decodable { let elf: String }
 struct ProjectConfig: Decodable {
     let board: String
     let library: String?
+    let example: String?
 }
 struct Acknowledged: Decodable {}
 struct SourceLocation: Decodable { let function, location: String }
 
 struct DebugResult: Decodable {
     let state, output, command, frames, address, data, symbol: String?
+    let register, value: String?
+    let fields: [String: Int]?
     let flags, evidence: [String]?
     let DSTR, PSTR, DEADD, RSTSTAT: String?
 
     var text: String {
+        if let register, let value, let fields {
+            let names = fields.keys.sorted { $0.localizedStandardCompare($1) == .orderedAscending }
+            return "\(register)  \(address ?? "")  \(value)\n" + names.map {
+                "\($0) = \(fields[$0] ?? 0)"
+            }.joined(separator: "\n")
+        }
         if let frames { return frames }
         if let data, let address, let start = UInt32(address.dropFirst(2), radix: 16) {
             let bytes = data.split(separator: " ")
             return stride(from: 0, to: bytes.count, by: 16).map { offset in
                 let slice = bytes[offset..<min(offset + 16, bytes.count)]
-                return String(format: "0x%08X   ", start + UInt32(offset)) + slice.joined(separator: " ")
+                let ascii = slice.compactMap { UInt8($0, radix: 16) }.map { (32...126).contains($0) ? $0 : 46 }
+                let hex = slice.joined(separator: " ").padding(toLength: 47, withPad: " ", startingAt: 0)
+                return String(format: "0x%08X   ", start + UInt32(offset)) + hex + "   " + String(decoding: ascii, as: UTF8.self)
             }.joined(separator: "\n")
         }
         if let RSTSTAT { return "RSTSTAT  \(RSTSTAT)\n" + (flags ?? []).joined(separator: " · ") }

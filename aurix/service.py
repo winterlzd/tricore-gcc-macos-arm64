@@ -1,7 +1,7 @@
 from pathlib import Path
 
 from .core import BOARDS, DEBUG_DEVICES, DEVICES, MAPS, adapters, load
-from .debug import Target, debug
+from .debug import Target, debug, validate_debug
 from .flash import capacity, reference_image, transaction
 
 
@@ -53,6 +53,9 @@ class Session:
                 return reference_image(device, args)
             return transaction(None, device, op, args)
         check_support(args.get("device"))
+        if "core" in args or op in ("evaluate", "peripheral"):
+            device = args.get("device") or (self.target.device["name"] if self.target else "TC264DA")
+            validate_debug(op, args, device)
         if self.target and self.target.proc.poll() is not None:
             self.close()
         if (

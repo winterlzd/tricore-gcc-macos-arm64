@@ -27,6 +27,7 @@ The GCC release archive excludes these components.
 - The direct USB build uses [OpenOCD Gerrit change 10102, revision 5](https://review.openocd.org/c/openocd/+/10102/5) including the miniWiggler series. Its patch follows the modified files' licenses. See `build/ocd-direct/COPYING`, source headers and `build/ocd-direct/jimtcl/LICENSE`.
 - [tricore-oss GDB](https://github.com/tricore-oss/binutils-gdb) is primarily GPL-3.0-or-later. See `build/gdb-src/COPYING3` and individual files.
 - [Infineon iLLD TC2x](https://github.com/Infineon/illd_release_tc2x) V1.23.0 includes `IfxLicense.txt` (Boost Software License 1.0). Review the applicable agreements and individual source notices before reuse.
+- Board examples download [TC3x iLLD](https://github.com/Infineon/illd_release_tc3x/tree/0ac35954997fc5045f25f477c29c169bd4dd23da) and [TC4x iLLD](https://github.com/Infineon/illd_release_tc4x/tree/b5996df6bd1cf471040cb18a1c40191a0123cab3) on demand. Review `IfxLicense.txt` for TC3x, `IFASLL202501.pdf` for TC4x and the individual file notices in the downloaded source trees. The CLI and desktop packages do not bundle these source trees.
 - Local builds use Homebrew libraries including libusb, libftdi and HIDAPI. Preserve applicable licenses and provide corresponding source as required if redistributing binaries. Infineon TAS Server is acquired separately.
 
 ## Upstream attribution

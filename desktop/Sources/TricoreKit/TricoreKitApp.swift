@@ -57,6 +57,7 @@ struct TricoreKitApp: App {
                         workspace.project == nil || workspace.busy || !workspace.supportsFlash || !workspace.canConnect)
                 Divider()
                 Button(workspace.t("调试")) { workspace.page = .debug }.keyboardShortcut("d")
+                Button(workspace.t("串口助手")) { workspace.page = .serial }.keyboardShortcut("k")
                 Button(workspace.t("刷新状态")) { Task { await workspace.refresh() } }.keyboardShortcut(
                     "r", modifiers: [.command, .shift])
             }
@@ -139,6 +140,7 @@ struct RootView: View {
                         case .build: BuildView()
                         case .flash: FlashView()
                         case .debug: DebugView()
+                        case .serial: SerialView(session: workspace.serial)
                         case .settings: SettingsView()
                         }
                     }

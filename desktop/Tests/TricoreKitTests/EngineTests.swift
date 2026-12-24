@@ -63,10 +63,32 @@ import Testing
     let engine = Engine()
     let tools = try await engine.run(Tools.self, ["doctor"])
     #expect(tools.boards["tc264"]?.adapter == "miniwiggler-v3")
+    #expect(tools.boards["longqiu-tc387"]?.examples?.contains("uart") == true)
+    #expect(tools.boards["tc22x"]?.examples?.contains("multicore") == false)
     let status = try await engine.run(Monitor.self, ["status", "--device", "TC264D"])
+    #expect(status.peripherals?.contains("ASCLIN2_FRAMECON") == true)
     #expect(status.cores.count == 2)
     #expect(status.banks.map(\.size) == [1_048_576, 1_572_864])
     #expect(status.device == "TC264D")
+}
+
+@Test @MainActor func debugSnapshots() throws {
+    let model = Workspace()
+    model.registers = ["pc": "0x80000000"]
+    model.changedRegisters = ["pc"]
+    model.watches = ["gain"]
+    model.watchValues = ["gain": "1.5"]
+    model.debugText = "CPU0"
+    model.selectCore(1)
+    #expect(model.debugCore == 1 && model.registers.isEmpty && model.changedRegisters.isEmpty)
+    #expect(model.watches == ["gain"] && model.watchValues.isEmpty && model.debugText.isEmpty)
+    let decoder = JSONDecoder()
+    let bytes = #"{"address":"0x70000000","data":"41 42 00 ff 61"}"#
+    let memory = try decoder.decode(DebugResult.self, from: Data(bytes.utf8))
+    #expect(memory.text.hasPrefix("0x70000000   41 42 00 ff 61") && memory.text.hasSuffix("AB..a"))
+    let data = #"{"register":"P20_OUT","value":"0x00000200","fields":{"P10":0,"P9":1}}"#
+    let fields = try decoder.decode(DebugResult.self, from: Data(data.utf8))
+    #expect(fields.text.hasSuffix("P9 = 1\nP10 = 0"))
 }
 
 @Test @MainActor func familyProjectTargets() async throws {

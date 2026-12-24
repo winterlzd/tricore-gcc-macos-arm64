@@ -1,0 +1,5 @@
+{
+  "template":"tricore", "device":"TC387", "cpu":"tc38xx", "adapter":"longqiu", "xtal_hz":20000000,
+  "pin_package":"LFBGA292", "led":"P10.5", "button":"P22.0",
+  "uart":{"index":0, "tx":"P14.0", "rx":"P14.1", "select":0, "alt":2}
+}

@@ -1,6 +1,6 @@
 # Corresponding source assets
 
-The [v1.2.1 release](https://github.com/winterlzd/tricore-gcc-macos-arm64/releases/tag/v1.2.1)
+The [v1.3.0 release](https://github.com/winterlzd/tricore-gcc-macos-arm64/releases/tag/v1.3.0)
 ships `*-source.tar.gz` archives of the pinned upstream Git trees for GCC,
 binutils, Newlib, GDB, OpenOCD and Jim Tcl. Local changes are distributed in
 `patches/` at the release tag. The SDK contains TC2x iLLD source and its license.

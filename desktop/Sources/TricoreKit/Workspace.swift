@@ -7,6 +7,7 @@ enum Page: String, CaseIterable, Identifiable {
     case build = "编译构建"
     case flash = "固件烧录"
     case debug = "调试"
+    case serial = "串口助手"
     case settings = "设置"
     var id: Self { self }
     var icon: String {
@@ -16,6 +17,7 @@ enum Page: String, CaseIterable, Identifiable {
         case .build: "hammer"
         case .flash: "bolt"
         case .debug: "ladybug"
+        case .serial: "waveform.path.ecg"
         case .settings: "gearshape"
         }
     }
@@ -87,6 +89,7 @@ struct BuildIssue: Identifiable {
 
 @Observable @MainActor
 final class Workspace {
+    let serial = SerialSession()
     let engine: Engine
     let preferences: Preferences
     var t: Localizer { preferences.text }
@@ -137,7 +140,13 @@ final class Workspace {
     var buildPercent: Int?
     var buildStatus: String?
     var buildTime: String?
-    var debugELF: URL?
+    var debugELF: URL? {
+        didSet { if debugELF != oldValue { watchValues = [:]; assembly = "" } }
+    }
+    var debugCore = 0
+    var watches: [String] = []
+    var watchValues: [String: String] = [:]
+    var assembly = ""
     var registers: [String: String] = [:]
     var changedRegisters: Set<String> = []
     var debugText = ""
@@ -155,6 +164,7 @@ final class Workspace {
 
     var busy: Bool { job != nil }
     var board: Tools.Board? { project?.config.flatMap { tools?.boards[$0.board] } }
+    var driver: String { project?.config?.example == nil ? t(board?.driver ?? "工程配置") : "iLLD" }
     var supportsDebug: Bool { tools?.devices.contains(device) == true }
     var supportsFlash: Bool { tools?.flashDevices.contains(device) == true }
     var experimental: Bool { tools?.experimentalDevices.contains(device) == true }
@@ -166,7 +176,7 @@ final class Workspace {
         return (try? FileManager.default.attributesOfItem(atPath: firmware.path))?[.modificationDate] as? Date
     }
     var target: Monitor.Target? { monitor?.daemon.target }
-    var attached: Bool { supportsDebug && target?.device == device && target?.adapter == adapter }
+    var attached: Bool { supportsDebug && target?.device == device && target?.adapter == adapter && monitor?.daemon.protocol == 4 }
     var running: Bool { monitor?.daemon.running == true }
     var blocker: Monitor.Blocker? {
         guard supportsDebug, monitor?.device == device else { return nil }
@@ -174,7 +184,7 @@ final class Workspace {
     }
     var canConnect: Bool {
         supportsDebug && monitor?.probes.count == 1 && monitor?.daemon.busy != true && blocker == nil
-            && (!running || monitor?.daemon.protocol == 3)
+            && (!running || monitor?.daemon.protocol == 4)
             && (monitor?.daemon.attached != true || attached)
     }
     var connection: String {
@@ -183,7 +193,7 @@ final class Workspace {
         if monitorError != nil { return "状态读取失败" }
         guard let monitor else { return "正在检测" }
         if monitor.daemon.busy == true { return "设备忙" }
-        if running && monitor.daemon.protocol != 3 { return "请重启调试服务" }
+        if running && monitor.daemon.protocol != 4 { return "请重启调试服务" }
         if monitor.probes.count > 1 { return "请仅接入一个探头" }
         if monitor.probes.isEmpty { return "未检测到探头" }
         if monitor.daemon.attached == true && !attached { return "请断开原会话" }
@@ -245,6 +255,12 @@ final class Workspace {
 
     private func clearTarget() {
         occupancy = nil
+        selectCore(0)
+    }
+
+    func selectCore(_ index: Int) {
+        debugCore = index
+        watchValues = [:]
         registers = [:]
         changedRegisters = []
         debugText = ""
@@ -354,6 +370,8 @@ final class Workspace {
         }
         generation += 1
         project = next
+        watches = []
+        assembly = ""
         recent = [next.root.path] + recent.filter { $0 != next.root.path }.prefix(Self.recentLimit - 1)
         defaults.set(recent, forKey: "recentProjects")
         monitor = nil
@@ -377,13 +395,14 @@ final class Workspace {
         defaults.set(recent, forKey: "recentProjects")
     }
 
-    func create(_ url: URL, board: String, library: Bool) {
+    func create(_ url: URL, board: String, library: Bool, example: String = "") {
         guard tools?.missing.isEmpty == true else {
-            requestSetup { [weak self] in self?.create(url, board: board, library: library) }
+            requestSetup { [weak self] in self?.create(url, board: board, library: library, example: example) }
             return
         }
         perform("创建工程") {
-            let args = ["new", url.path, "--board", board] + (library ? [] : ["--no-board-library"])
+            var args = ["new", url.path, "--board", board] + (library ? [] : ["--no-board-library"])
+            if !example.isEmpty { args += ["--example", example] }
             _ = try await self.engine.run(Acknowledged.self, args, progress: self.receive)
             self.tools = try await self.engine.run(Tools.self, ["doctor"])
             try self.load(Project(url))
@@ -429,6 +448,8 @@ final class Workspace {
             self.buildStatus = "编译成功"
             self.buildTime = String(format: "%.2f", Date.now.timeIntervalSince(self.started))
             self.firmware = URL(filePath: built.elf)
+            self.assembly = ""
+            self.watchValues = [:]
             self.debugELF = self.firmware
             self.tools = try await self.engine.run(Tools.self, ["doctor"])
             try await self.preview()
@@ -529,6 +550,7 @@ final class Workspace {
             case .reset, .resetHalt:
                 let args = operation == .resetHalt ? ["reset", "--halt"] : ["reset"]
                 let result = try await self.engine.run(DebugResult.self, args + self.targetArgs, in: self.project?.root)
+                self.selectCore(self.debugCore)
                 self.debugText = result.text
             default: try await self.flash(operation)
             }
@@ -550,10 +572,34 @@ final class Workspace {
         }
     }
 
+    func disassemble(_ location: String) {
+        guard let elf = debugELF else { return }
+        perform("反汇编") {
+            self.assembly = ""
+            let result = try await self.engine.run(DebugResult.self, ["disassemble", location, "--elf", elf.path])
+            self.assembly = result.text
+        }
+    }
+
+    func refreshWatches() {
+        guard attached, let elf = debugELF else { return }
+        perform("Watch") {
+            for expression in self.watches {
+                let args = ["evaluate", "--core", String(self.debugCore), "--elf", elf.path]
+                    + self.targetArgs + ["--", expression]
+                do {
+                    let result = try await self.engine.run(DebugResult.self, args, in: self.project?.root)
+                    self.watchValues[expression] = result.value
+                } catch { self.watchValues[expression] = error.localizedDescription }
+            }
+        }
+    }
+
     func debug(_ title: String, _ args: [String]) {
         guard attached else { return }
         perform(title) {
-            let command = args + self.targetArgs
+            let core = args.first == "reset-reason" ? [] : ["--core", String(self.debugCore)]
+            let command = args + self.targetArgs + core
             let cwd = self.project?.root
             if args.first == "regs" {
                 let values = try await self.engine.run([String: String].self, command, in: cwd)
@@ -567,6 +613,7 @@ final class Workspace {
                 }
             } else {
                 let result = try await self.engine.run(DebugResult.self, command, in: cwd)
+                if args.first == "continue" || args.first == "step" { self.watchValues = [:] }
                 self.debugText = "\(self.t(title))\n\(result.text)"
             }
         }

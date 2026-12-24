@@ -1,1 +1,5 @@
-{"template":"tc264","adapter":"seekfree","library":"seekfree","device":"TC264DA","xtal_hz":20000000}
+{
+  "template":"tc264", "adapter":"seekfree", "library":"seekfree", "device":"TC264DA", "xtal_hz":20000000,
+  "led":"P20.9", "button":"P20.6",
+  "uart":{"index":2, "tx":"P10.5", "rx":"P10.6", "select":3, "alt":2}
+}

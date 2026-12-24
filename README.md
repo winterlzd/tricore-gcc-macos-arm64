@@ -13,11 +13,11 @@ source patches and relocation checks.
 
 ## 选择 TricoreKit 或 aurix CLI
 
-[下载 TricoreKit v1.2.1](https://github.com/winterlzd/tricore-gcc-macos-arm64/releases/download/v1.2.1/TricoreKit-macos-arm64.zip) · [独立 CLI](https://github.com/winterlzd/tricore-gcc-macos-arm64/releases/download/v1.2.1/aurix-cli.tar.gz) · [工具链与校验文件](https://github.com/winterlzd/tricore-gcc-macos-arm64/releases/tag/v1.2.1)
+[下载 TricoreKit v1.3.0](https://github.com/winterlzd/tricore-gcc-macos-arm64/releases/download/v1.3.0/TricoreKit-macos-arm64.zip) · [独立 CLI](https://github.com/winterlzd/tricore-gcc-macos-arm64/releases/download/v1.3.0/aurix-cli.tar.gz) · [工具链与校验文件](https://github.com/winterlzd/tricore-gcc-macos-arm64/releases/tag/v1.3.0)
 
 [TricoreKit](desktop/README.md) 是 macOS 26+ 原生桌面应用。解压后打开应用，首次启动时选择“下载并准备”即可安装工具链。按 `⌘N` 新建工程，或用 `⌘O` 打开已有工程。习惯终端的用户可以[单独安装 aurix CLI](#一键安装-aurix-cli)。两者共用工程、依赖缓存和本机调试服务。
 
-v1.2.0 为 TC2xx、TC3xx、TC4xx 共 11 个型号或系列提供本地构建、离线镜像分析、在线调试和 PFlash 烧录。TC264DA 和 TC387（龙邱 TC387QP）已通过实板验证，TC264D 尚未实测，其余 8 个目标的在线功能处于实验阶段。驱动版本、启动限制和各型号配置见[工程目标](docs/AURIX-CLI.md#工程目标)。
+v1.3.0 新增[板级示例](docs/AURIX-CLI.md#板级示例)、[串口助手](desktop/README.md#串口助手)和多核调试。14 个板型配置覆盖 TC2xx、TC3xx、TC4xx 共 11 个型号或系列。新增示例已通过交叉编译和离线检查，尚未实板验证。此前已在 TC264DA 和龙邱 TC387QP 上验证基础调试与烧录。TC264D 尚未实测，其余 8 个目标的在线功能处于实验阶段。详见[工程目标](docs/AURIX-CLI.md#工程目标)。
 
 ## TricoreKit 功能预览
 
@@ -58,7 +58,7 @@ curl -fsSL https://raw.githubusercontent.com/winterlzd/tricore-gcc-macos-arm64/m
 | 未包含 | QEMU、Infineon TAS Server |
 
 直接使用预编译工具链不需要 Homebrew。CMake、Ninja 等工程构建系统按项目需要单独提供。
-GUI 与 CLI 共用 [v1.2.1 SDK](https://github.com/winterlzd/tricore-gcc-macos-arm64/releases/download/v1.2.1/aurix-sdk-macos-arm64.tar.gz)，按版本和 SHA-256 区分缓存。新版 OpenOCD 修复了 TC22x、TC364 的 PFlash 布局检查和逐扇区空白检查。升级前请先结束当前任务并停止旧调试服务。发布前本地测试系统为 macOS 27.3.1，尚未在 macOS 13 实机验证。
+GUI 与 CLI 共用 [v1.3.0 SDK](https://github.com/winterlzd/tricore-gcc-macos-arm64/releases/download/v1.3.0/aurix-sdk-macos-arm64.tar.gz)，按版本和 SHA-256 区分缓存。此版本沿用上一版工具链。调试服务协议已升级到 4，升级前请结束当前任务并停止旧调试服务。发布前本地测试系统为 macOS 27.3.1，尚未在 macOS 13 实机验证。
 
 ## 快速使用
 
@@ -107,6 +107,15 @@ aurix flash --dry-run
 ```
 
 `aurix new` 自动下载 SDK、所选板型的库和缺少的 CMake，存放在 `~/Library/Caches/aurix/`。龙邱板使用 `--board longqiu-tc264`。再次创建同板型项目可复用缓存。`aurix uninstall` 删除 CLI、缓存和安装脚本写入的 `PATH` 配置，保留项目文件。
+
+使用 `--example` 创建[板级示例](docs/AURIX-CLI.md#板级示例)。进入生成目录后执行 `aurix build` 和 `aurix flash --dry-run`。
+
+```bash
+aurix new blink --board seekfree-tc264 --example blink
+aurix new uart --board longqiu-tc387 --example uart
+```
+
+`--example` 可选 `blink`、`gpio`、`uart`、`stm`、`pwm`、`adc`、`can` 和 `multicore`。TC22x 和 TC23x 仅有一个应用核，支持前七项。请先检查生成的 `board.h` 和 `target.cmake`。在 TricoreKit 新建工程时也可选择这些示例。按 `⌘K` 进入串口助手，按 `⌘D` 查看各核寄存器、内存、Watch 表达式和反汇编。
 
 首次连接 miniWiggler 会复位开发板。接板前先断开电机等执行器电源。上面的命令只进行离线预演，实际烧录请参考[逐飞 TC264DA 闪灯实测](docs/AURIX-CLI.md#逐飞-tc264da-闪灯实测)。
 

@@ -10,11 +10,11 @@ Apple Silicon 搭載 Mac でネイティブに動作する arm64 版 TriCore GCC
 
 ## TricoreKit と aurix CLI
 
-[TricoreKit v1.2.1 をダウンロード](https://github.com/winterlzd/tricore-gcc-macos-arm64/releases/download/v1.2.1/TricoreKit-macos-arm64.zip) · [単体 CLI](https://github.com/winterlzd/tricore-gcc-macos-arm64/releases/download/v1.2.1/aurix-cli.tar.gz) · [ツールチェーンとチェックサム](https://github.com/winterlzd/tricore-gcc-macos-arm64/releases/tag/v1.2.1)
+[TricoreKit v1.3.0 をダウンロード](https://github.com/winterlzd/tricore-gcc-macos-arm64/releases/download/v1.3.0/TricoreKit-macos-arm64.zip) · [単体 CLI](https://github.com/winterlzd/tricore-gcc-macos-arm64/releases/download/v1.3.0/aurix-cli.tar.gz) · [ツールチェーンとチェックサム](https://github.com/winterlzd/tricore-gcc-macos-arm64/releases/tag/v1.3.0)
 
 TricoreKit は macOS 26 以降に対応するネイティブのデスクトップアプリです。展開してアプリを開き、初回起動時に「ダウンロードして設定」を選ぶとツールチェーンをインストールできます。`⌘N` で新規プロジェクトを作成し、`⌘O` で既存のプロジェクトを開きます。TricoreKit と CLI はプロジェクト、依存関係のキャッシュ、ローカルのデバッグサービスを共有します。[TricoreKit の使い方](desktop/README.md) · [aurix CLI の単体インストール](#aurix-cli-のインストール)
 
-v1.2.0 は TC2xx、TC3xx、TC4xx の計 11 のデバイスまたはシリーズで、ローカルビルド、オフラインでのイメージ解析、実機デバッグ、PFlash への書き込みに対応しています。TC264DA と TC387（Longqiu／龍邱 TC387QP）は実機で確認済みです。TC264D は実機検証待ちで、残る 8 ターゲットの実機接続機能は実験段階です。[ターゲット別の設定、ドライバーのバージョン、起動時の制約](docs/AURIX-CLI.md#工程目标)
+v1.3.0 ではボード別サンプル、シリアル通信、マルチコアデバッグが加わりました。14 種類のボード設定で TC2xx、TC3xx、TC4xx の計 11 のデバイスまたはシリーズに対応します。基本的なデバッグと PFlash への書き込みは以前の版で TC264DA と龍邱 TC387QP の実機で確認済みです。TC264D は実機検証待ちで、残る 8 ターゲットの実機接続機能は実験段階です。[ターゲット別の設定、ドライバーのバージョン、起動時の制約](docs/AURIX-CLI.md#工程目标)
 
 ## TricoreKit の画面
 
@@ -56,7 +56,7 @@ curl -fsSL https://raw.githubusercontent.com/winterlzd/tricore-gcc-macos-arm64/m
 
 ビルド済みツールチェーンの使用に Homebrew は不要です。CMake や Ninja などのビルドツールは、プロジェクトに応じて用意してください。
 
-GUI と CLI は [v1.2.1 SDK](https://github.com/winterlzd/tricore-gcc-macos-arm64/releases/download/v1.2.1/aurix-sdk-macos-arm64.tar.gz) を共有し、バージョンと SHA-256 ごとにキャッシュします。OpenOCD の更新により、TC22x と TC364 の PFlash レイアウト検証およびセクター単位のブランクチェックが修正されました。更新前に実行中の処理を終え、旧バージョンのデバッグサービスを停止してください。リリース前のテストは macOS 27.3.1 で実施しました。macOS 13 を搭載した実機での検証は未実施です。
+GUI と CLI は [v1.3.0 SDK](https://github.com/winterlzd/tricore-gcc-macos-arm64/releases/download/v1.3.0/aurix-sdk-macos-arm64.tar.gz) を共有し、バージョンと SHA-256 ごとにキャッシュします。ツールチェーンは前版と同じで、デバッグサービスのプロトコルは 4 に更新されました。更新前に実行中の処理を終え、旧バージョンのデバッグサービスを停止してください。リリース前のテストは macOS 27.3.1 で実施しました。macOS 13 を搭載した実機での検証は未実施です。
 
 ## クイックスタート
 
@@ -104,6 +104,21 @@ aurix flash --dry-run
 ```
 
 `aurix new` は SDK と選択したボードのライブラリを取得し、必要に応じて CMake もダウンロードします。依存関係は `~/Library/Caches/aurix/` に保存され、同じボード向けにプロジェクトを作成するときに再利用されます。Longqiu のボードには `--board longqiu-tc264` を指定してください。`aurix uninstall` は CLI、キャッシュ、インストーラーが追加した `PATH` の設定を削除します。プロジェクトファイルは保持されます。
+
+aurix v1.3.0 では `--example` でボード別サンプルを作成できます。
+
+```bash
+aurix new blink --board seekfree-tc264 --example blink
+aurix new uart --board longqiu-tc387 --example uart
+cd uart
+aurix build
+aurix flash --dry-run
+aurix disassemble main
+```
+
+[ボード別サンプル](docs/AURIX-CLI.md#板级示例) は `blink`、`gpio`、`uart`、`stm`、`pwm`、`adc`、`can`、`multicore` の 8 種類です。シングルコアの TC22x と TC23x では最初の 7 種類を利用できます。PWM はソフトウェア制御、CAN は内部ループバックです。開発用サンプルはオフラインでビルドを確認済みで、実機検証は未実施です。実行前に `board.h`、`target.cmake`、ブート設定を回路図と照合してください。
+
+TricoreKit では ⌘N でサンプルを選択し、⌘K で[シリアル通信](desktop/README.md#串口助手)、⌘D でコア別のデバッグ画面を開きます。UART サンプルの波形を表示するには、115200 8N1 と Seekfree Float32 を選択し、CH1 に `1.5` を送ります。Watch 式の評価とバックトレースは選択中のコアを停止します。旧サービスを使用中の場合は、デバッグを終了してから `aurix daemon stop` を実行してください。
 
 miniWiggler の初回接続時にボードがリセットされます。接続前にモーターなどのアクチュエーターの電源を切ってください。上記のコマンドでは書き込みのオフラインプレビューを行います。[Seekfree TC264DA の LED 点滅サンプルの書き込み手順](docs/AURIX-CLI.md#逐飞-tc264da-闪灯实测)
 

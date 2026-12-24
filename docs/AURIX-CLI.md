@@ -28,7 +28,7 @@ TricoreKit 和 `aurix build` 默认按逻辑 CPU 数量并行编译，无法检�
 
 下载的文件经 SHA-256 校验后保存在 `~/Library/Caches/aurix/`，多个工程和 TricoreKit 共用。若 TricoreKit 已准备好依赖，CLI 会直接复用。下载失败时不会创建工程目录，修复网络后可重试。缓存齐全后可离线新建和构建。
 
-- [v1.2.1 SDK](https://github.com/winterlzd/tricore-gcc-macos-arm64/releases/download/v1.2.1/aurix-sdk-macos-arm64.tar.gz) 约 206 MiB，包含 TriCore GCC、TC2xx iLLD、OpenOCD、GDB 和 USB 工具，面向 Apple Silicon 和 macOS 13+。CLI 和 TricoreKit 共用 `sdk-v1.2.1-<SHA256 前 12 位>` 缓存，旧版本缓存可保留。
+- [v1.3.0 SDK](https://github.com/winterlzd/tricore-gcc-macos-arm64/releases/download/v1.3.0/aurix-sdk-macos-arm64.tar.gz) 约 206 MiB，包含 TriCore GCC、TC2xx iLLD、OpenOCD、GDB 和 USB 工具，面向 Apple Silicon 和 macOS 13+。CLI 和 TricoreKit 共用 `sdk-v1.3.0-<SHA256 前 12 位>` 缓存，旧版本缓存可保留。
 - 优先使用 `PATH` 中的 CMake 3.20+，缺少时下载 Kitware CMake 4.1.2。不会修改系统 CMake。
 - 通用工程使用 `aurix new my_project --board tc264`，默认使用 iLLD 和 miniWiggler V3 配置。`seekfree-tc264` 和 `longqiu-tc264` 分别下载下文所列的逐飞或龙邱源码。只使用 iLLD 时加 `--no-board-library`。
 - 单独执行 `aurix setup` 可提前准备 SDK 和 CMake。
@@ -39,16 +39,53 @@ TricoreKit 和 `aurix build` 默认按逻辑 CPU 数量并行编译，无法检�
 
 所有普通命令支持 `--json`，成功时输出一个对象，失败返回非零并输出 `error`。进度写入 stderr。`aurix.json` 保存板型和板级库选择。无文件参数时 `flash`、`verify` 和调试符号命令默认使用当前目录的 `build/firmware.elf`。
 
+## 板级示例
+
+```bash
+aurix new blink --board seekfree-tc264 --example blink
+aurix new uart --board longqiu-tc387 --example uart
+cd uart
+aurix build
+aurix flash --dry-run
+aurix disassemble main
+```
+
+`aurix doctor --json` 的 `boards.<板型>.examples` 列出可用示例。`aurix.json` 记录 `board`、`library` 和 `example`。省略 `--example` 时继续使用下节的默认工程。TC264 的 `--no-board-library` 可以省去厂商 GPIO 库，所有示例都能直接使用 iLLD。龙邱 TC387 使用 TC38x iLLD 和 LFBGA292 引脚配置。首次使用 TC3xx 或 TC4Dx 示例会按需下载固定版本的 [TC3x iLLD](https://github.com/Infineon/illd_release_tc3x/tree/0ac35954997fc5045f25f477c29c169bd4dd23da) 或 [TC4x iLLD](https://github.com/Infineon/illd_release_tc4x/tree/b5996df6bd1cf471040cb18a1c40191a0123cab3)，校验后在本机共享缓存中解压。使用前请查阅各自的许可文件。
+
+| `--example` | 运行方式与观测点 |
+| --- | --- |
+| `blink` | STM 计时，每 500 ms 翻转一次 LED。 |
+| `gpio` | 按键接地，内部上拉，20 ms 消抖。按下翻转 LED，`presses` 计数。 |
+| `uart` | 115200 8N1 回显。用[串口助手](../desktop/README.md#串口助手)发送逐飞 CH1 增益，开始输出双通道波形。 |
+| `stm` | STM 比较中断优先级 1，`milliseconds` 每毫秒递增，LED 每 500 ms 翻转。 |
+| `pwm` | STM 软件定时，默认 LED 引脚输出约 1 kHz、25% 高电平，可改 `duty_percent`。用于示波器或 LED，不能直接驱动电机。 |
+| `adc` | VADC、EVADC 组 0 或 TMADC 模块 0，默认通道 0。按具体封装核对模拟引脚与参考电压，在 Watch 读取 `adc_raw`。 |
+| `can` | 片内两个节点以 500 kbit/s 回环收发标准帧 `0x123`，查看 `received` 计数。未启用外部总线或收发器。 |
+| `multicore` | CPU0 与 CPU1 用独立栈和共享 DSPR 完成请求与应答，观察 `request`、`reply`、`completed`。TC22x、TC23x 不支持。 |
+
+| 板型 | LED / PWM | 按键 | UART TX / RX | 晶振 |
+| --- | --- | --- | --- | --- |
+| `seekfree-tc264` | P20.9 | P20.6 | ASCLIN2 P10.5 / P10.6 | 20 MHz |
+| `longqiu-tc264` | P10.6 | P22.0 | ASCLIN0 P14.0 / P14.1 | 20 MHz |
+| `longqiu-tc387` | P10.5 | P22.0 | ASCLIN0 P14.0 / P14.1 | 20 MHz |
+| 通用芯片模板 | P20.9 | P02.0 | ASCLIN0 P14.0 / P14.1 | TC4Dx 为 25 MHz，其余 20 MHz |
+
+引脚参考逐飞 `KEY_LIST`、`zf_common_debug.h`、龙邱 `LQ_GPIO_LED.h`、`LQ_GPIO_KEY.h` 和 UART 初始化示例。龙邱 TC387 依据龙邱科技 TC387QP 开源库 `15304885ac08`。母板和核心板的接线可能随版本变化，通用模板需要自行接线。上电前按原理图核对 `board.h`、`target.cmake`、电平和晶振，断开执行器电源。USB 转串口应与目标共地，TX 与 RX 交叉连接。
+
+示例自带 `start.S`、`startup.c`、`flash.ld`，仅使用 PF0 前 512 KiB 和 CPU0 DSPR 前 48 KiB。启动时设置栈、CSA、ISP、BIV、BTV，复制 `.data`，清零 `.bss`，按 iLLD 默认时钟配置初始化 PLL。开发示例关闭已启动内核及安全或系统看门狗，未使用的中断和 Trap 进入 `fault`。只有 `stm` 启用中断，只有 `multicore` 启动 CPU1。实际产品需单独设计看门狗和故障处理。TC2xx 带 BMHD，入口 `0x80000020`。TC3xx 和 TC4Dx 入口 `0x80000000`，依赖匹配的板上启动配置，工程不会写 UCB。
+
+运行 `python3 scripts/check-examples.py` 可逐个交叉编译并检查 ELF、HEX 的离线预演结果、入口和向量位置。用 `--boards seekfree-tc264 longqiu-tc387 --examples blink uart` 可缩小范围。这些检查无法验证实板时钟、引脚和上电启动。
+
 ## 工程目标
 
-图形界面的“目标芯片”和 `aurix new --board` 使用同一份模板配置。
+图形界面的“目标芯片”和 `aurix new --board` 使用同一份模板配置。下表说明未指定 `--example` 时的工程。
 
 | 目标 | `--board` | 编译配置 | 支持范围 |
 | --- | --- | --- | --- |
 | TC264DA、TC264D | `tc264`、`tc264d` | `-mcpu=tc26xx`，TC26B iLLD 双核模板 | 构建、离线分析、在线烧录和调试，实测仅 TC264DA |
 | TC22x、TC23x、TC277、TC297 | `tc22x`、`tc23x`、`tc277`、`tc297` | GCC 对应系列启动文件，TC22A、TC23A、TC27D、TC29B iLLD | 构建、离线分析、实验性调试与烧录，分别显示 1、1、3、3 核 |
 | TC364、TC375 | `tc364`、`tc375` | `-mtc162`，自带 CPU0 最小启动代码和链接脚本 | 构建、离线分析、实验性调试与烧录，分别显示 2、3 核 |
-| TC387 | `tc387` | `-mcpu=tc38xx`，GCC 启动文件 | 构建、离线分析、在线调试与烧录，显示 4 个应用核，已在龙邱 TC387QP 上验证 |
+| TC387 | `tc387`、`longqiu-tc387` | `-mcpu=tc38xx`，GCC 启动文件 | 构建、离线分析、在线调试与烧录，显示 4 个应用核，已在龙邱 TC387QP 上验证 |
 | TC397、TC4Dx | `tc397`、`tc4dx` | `-mcpu=tc39xx`、`-mcpu=tc4DAx`，GCC 启动文件 | 构建、离线分析、实验性调试与烧录，均显示 6 个应用核 |
 
 以 TC375 为例，以下命令会生成 `build/firmware.elf`、`build/firmware.hex` 和链接映射，并分析固件涉及的地址和扇区。
@@ -105,7 +142,7 @@ aurix reset
 
 工程内在线操作使用 `aurix.json` 指定的目标。工程外首次连接其他系列时需显式指定型号，例如 `aurix debug --device TC375`。省略型号时首次连接使用 TC26x 双核配置，读取 SCU_CHIPID 和两个 CPU_ID，接受 TC264DA BC `0x05476852` 和 TC264D BC `0x05466052`。历史脚本验证过 TC264DA 的 RAM 和 PF1 S0 小段编程，CLI 的 PF0 烧录和运行结果见[逐飞 TC264DA 闪灯实测](#逐飞-tc264da-闪灯实测)。
 
-实验性目标尚未实板验证。配置见 [profiles.py](../aurix/profiles.py)。TC2xx、TC3xx 检查 SCU_CHIPID 的系列字段，TC4Dx 检查 UCB_CHIPID 的产品字段，随后校验各应用核的 CPU_ID。这只能确认系列和内核类型，请另行核对具体料号、版本和板上固件。TC4Dx 不连接 CPUcs，Trap 使用 CPU0 HRA，复位状态读取 SMM_RSTSTAT。
+实验性目标尚未实板验证。配置见 [profiles.py](../aurix/profiles.py)。TC2xx、TC3xx 检查 SCU_CHIPID 的系列字段，TC4Dx 检查 UCB_CHIPID 的产品字段，随后校验各应用核的 CPU_ID。这只能确认系列和内核类型，请另行核对具体料号、版本和板上固件。TC4Dx 不连接 CPUcs，Trap 使用所选核的 HRA，复位状态读取 SMM_RSTSTAT。
 
 ### 多系列 PFlash 驱动
 
@@ -183,7 +220,18 @@ aurix daemon stop
 
 `aurix locate 0x80000020 --elf build/firmware.elf` 使用本地调试符号将程序地址解析为函数、文件和行号，无需连接目标。`unbreak` 和 `unwatch` 按符号地址移除硬件断点和写观察点，需使用设置时的 ELF。
 
-`debug` 保持 OpenOCD 常驻，CPU0 GDB 地址为 `127.0.0.1:3333`，可在 VS Code 安装 C/C++ 扩展后选择生成的 `cppdbg` 配置。`debug` 本身不下载程序。`run` 和 `continue` 恢复 CPU0。硬件断点、写观察点和变量读取按 ELF 静态符号解析，可覆盖 `--elf`。`backtrace` 使用批处理 GDB，需独占 CPU0 GDB 连接，展开质量取决于符号和 GDB 支持。`trap` 给出 CPU0 故障寄存器线索，`reset-reason` 解码当前复位标志，初次连接可能改变复位记录。
+`debug` 保持 OpenOCD 常驻，CPU0 GDB 地址为 `127.0.0.1:3333`，其余核端口按编号递增。可在 VS Code 安装 C/C++ 扩展后选择生成的 `cppdbg` 配置。`debug` 本身不下载程序。升级到协议 4 后，如旧服务仍在运行，请先结束当前调试并执行 `aurix daemon stop`。
+
+```bash
+aurix halt --core 1
+aurix regs --core 1
+aurix read 0x70000000 64 --core 1
+aurix evaluate 'reply + 1' --core 1
+aurix peripheral ASCLIN0_FRAMECON
+aurix continue --core 1
+```
+
+暂停、继续、单步、寄存器、内存、断点、写观察点、变量、表达式、调用栈、外设和 Trap 支持 `--core`，默认 CPU0。复位及 PFlash 操作仍作用于芯片。`watch` 设置硬件写观察点，`evaluate` 通过 GDB 读取表达式，禁止调用函数、写内存和写寄存器。`evaluate` 和 `backtrace` 会暂停所选核，请先断开外部 GDB。调试符号默认为 `build/firmware.elf`，可用 `--elf` 指定。`peripheral` 按芯片解析 ASCLIN 的 `FRAMECON`、`BITCON` 和部分 GPIO 的 `IN`、`OUT` 位域，可用列表在 `aurix status --json` 的 `peripherals` 字段。`disassemble main` 或 `disassemble 0x80000000` 离线反汇编 ELF，无需连接开发板。`reset-reason` 解码当前复位标志，初次连接可能改变复位记录。
 
 ## Agent 接入
 
@@ -207,7 +255,7 @@ curl -sS http://127.0.0.1:7290/mcp \
 
 ## 模板和外部库
 
-`seekfree-tc264`、`longqiu-tc264` 共用 TC26B 官方 iLLD 工程。检查板上晶振是否为 **20 MHz**，默认 PLL 目标 **200 MHz**。模板采用 BMHD0 内部启动模式，入口 `0x80000020`，CRC32 按六个大端字计算并校验反码。两个 CPU 各有栈、ISP 和 CSA，CPU0 初始化数据区与时钟并启动 CPU1。两个心跳变量和 `motor_speed` 供调试，无外设输出。开发模板禁用看门狗和中断，256 个中断入口和 8 个 Trap 入口默认进入 `fault`。实际控制应用应提供处理程序、看门狗策略及板级安全初始化。
+省略 `--example` 时，`seekfree-tc264`、`longqiu-tc264` 共用 TC26B 官方 iLLD 工程。检查板上晶振是否为 **20 MHz**，默认 PLL 目标 **200 MHz**。模板采用 BMHD0 内部启动模式，入口 `0x80000020`，CRC32 按六个大端字计算并校验反码。两个 CPU 各有栈、ISP 和 CSA，CPU0 初始化数据区与时钟并启动 CPU1。两个心跳变量和 `motor_speed` 供调试，无外设输出。开发模板禁用看门狗和中断，256 个中断入口和 8 个 Trap 入口默认进入 `fault`。实际控制应用应提供处理程序、看门狗策略及板级安全初始化。
 
 外部源码不随仓库分发。新项目默认使用所选板型对应的缓存库。可用以下任一参数为本次构建指定本地源码，覆盖自动选择。旧工程未设置 `library` 时保留原来的 CMake 库选择。库已在默认大小写不敏感的 macOS 文件系统编译验证。CMake 缓存路径，切换回纯 iLLD 时使用新的构建目录。
 

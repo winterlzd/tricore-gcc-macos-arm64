@@ -15,7 +15,7 @@ from .core import ROOT
 from .service import Session, offline, prepare
 
 HOST, PORT = "127.0.0.1", 7290
-PROTOCOL = 3
+PROTOCOL = 4
 HOME = Path.home() / ".aurix"
 TOKEN = HOME / "token"
 
